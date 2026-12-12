@@ -70,6 +70,7 @@ export GITHUB_SHA=1111111111111111111111111111111111111111
 export GH_TOKEN=fixture-token
 export GITHUB_EVENT_PATH=
 poll=0
+mock_elapsed=0
 fixture=success
 
 run_row() {
@@ -128,9 +129,10 @@ jq() {
 }
 sleep() {
     [[ "$1" =~ ^[0-9]+$ && "$1" -gt 0 ]] || exit 91
-    SECONDS=$((SECONDS + $1))
+    mock_elapsed=$((mock_elapsed + $1))
+    (( mock_elapsed <= 1200 )) || exit 92
+    SECONDS=$mock_elapsed
     poll=$((poll + 1))
-    (( SECONDS <= 1200 )) || exit 92
 }
 
 expect_guard() {

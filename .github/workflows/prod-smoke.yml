@@ -17,15 +17,15 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: 22
           cache: npm
       - run: npm ci
       - run: npx playwright install --with-deps chromium
       - run: node scripts/prod-smoke.mjs
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
           name: prod-smoke
@@ -34,29 +34,42 @@ jobs:
   config:
     # Read-only questions about production settings the app depends on.
     runs-on: ubuntu-latest
+    environment: production
     timeout-minutes: 10
     defaults:
       run:
         shell: bash
     steps:
-      - name: Authenticate
+      - uses: google-github-actions/setup-gcloud@e427ad8a34f8676edf47cf7d7925499adf3eb74f # v2
+      - name: Check production configuration
         env:
           SA: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
         run: |
-          printf '%s' "$SA" > "$RUNNER_TEMP/sa.json"
-          echo "GOOGLE_APPLICATION_CREDENTIALS=$RUNNER_TEMP/sa.json" >> "$GITHUB_ENV"
-      - uses: google-github-actions/setup-gcloud@v2
-      - run: gcloud auth activate-service-account --key-file="$RUNNER_TEMP/sa.json" --quiet
-      - name: Index state for bnpl_plans
-        run: |
-          gcloud firestore indexes fields describe userId --collection-group=bnpl_plans --project purple-planning || true
-          gcloud firestore indexes composite list --project purple-planning || true
-      - name: App Check enforcement and app registration
-        run: |
-          token=$(gcloud auth print-access-token)
-          api=https://firebaseappcheck.googleapis.com/v1/projects/purple-planning
-          echo "## services"; curl -sS -H "Authorization: Bearer $token" -H "x-goog-user-project: purple-planning" "$api/services"; echo
-          echo "## recaptcha config"; curl -sS -H "Authorization: Bearer $token" -H "x-goog-user-project: purple-planning" \
-            "$api/apps/-/recaptchaEnterpriseConfig:batchGet?names=projects/purple-planning/apps/1:711966008620:web:f3f5dc90d35efbd7aff889/recaptchaEnterpriseConfig"; echo
+          token=
+          if [[ -n "$SA" ]] && printf '%s' "$SA" 2>/dev/null > "$RUNNER_TEMP/sa.json" &&
+            gcloud auth activate-service-account --key-file="$RUNNER_TEMP/sa.json" --quiet >/dev/null 2>&1; then
+            token=$(gcloud auth print-access-token 2>/dev/null) || token=
+          fi
+
+          failed=0
+          probe() {
+            local check="$1" url="$2" filter="$3" response
+            if [[ -n "$token" ]] &&
+              response=$(curl --fail --silent --max-time 30 --write-out '\n%{http_code}' \
+                --header "Authorization: Bearer $token" "$url" 2>/dev/null) &&
+              [[ "${response##*$'\n'}" == 200 ]] &&
+              jq -e "$filter" <<< "${response%$'\n'*}" >/dev/null 2>&1; then
+              printf 'OK %s\n' "$check"
+            else
+              printf 'NOT OK %s\n' "$check"
+              failed=1
+            fi
+          }
+          probe 'bnpl_plans collection-group index' \
+            'https://firestore.googleapis.com/v1/projects/purple-planning/databases/(default)/collectionGroups/bnpl_plans/indexes' \
+            '.indexes | type == "array" and any(.[]; .queryScope == "COLLECTION_GROUP" and .state == "READY")'
+          probe 'web app registered' 'https://firebase.googleapis.com/v1beta1/projects/purple-planning/webApps?pageSize=1' \
+            '.apps | type == "array" and length > 0'
+          exit "$failed"
       - if: always()
         run: rm -f "$RUNNER_TEMP/sa.json"
