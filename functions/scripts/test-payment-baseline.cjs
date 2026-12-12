@@ -2,7 +2,9 @@
 // trigger left them, no receipts), then the baseline, then the NEW trigger.
 const assert = require('node:assert/strict');
 const { test, before, after } = require('node:test');
-const { execFileSync } = require('node:child_process');
+const { execFileSync, spawnSync } = require('node:child_process');
+const fs = require('node:fs');
+const { tmpdir } = require('node:os');
 const path = require('node:path');
 const admin = require('firebase-admin');
 for (const key of ['FIRESTORE_EMULATOR_HOST', 'FIREBASE_EMULATOR_HUB']) {
@@ -214,4 +216,69 @@ test('CLI: dry run by default, and --apply refuses inside the quiet window', asy
     assert.notEqual(run('--all-users').code, 0, '--user and --all-users together are refused');
     assert.throws(() => execFileSync('node', [script, '--project', process.env.GCLOUD_PROJECT], { stdio: 'pipe' }), 'no scope is refused');
     assert.throws(() => execFileSync('node', [script, '--user', u.uid], { stdio: 'pipe' }), 'no project is refused');
+});
+
+test('CLI: public baseline logs contain totals and fixed refusals only', async () => {
+    const uid = 'synthetic-public-scan-user';
+    const clearingUid = 'synthetic-clearing-scan-user';
+    const transactionId = 'synthetic-diagnostic-transaction';
+    const accountId = 'synthetic-diagnostic-account';
+    const amount = 71.83;
+    const account = db.doc(`users/${uid}/accounts/${accountId}`);
+    const transaction = db.doc(`users/${uid}/transactions/${transactionId}`);
+    await account.set({ name: 'Synthetic cash', type: 'checking', balance: 500 });
+    // Legacy income with a source account took money out. The rule-difference
+    // report includes the transaction ID, account path and amount in cents.
+    const write = await transaction.set({
+        amount, type: 'income', category: 'Synthetic income', sourceAccountId: accountId, date: '2026-08-03',
+    });
+    await db.doc(`users/${clearingUid}/transactions/synthetic-clearing-transaction`).set({
+        amount: 63.24, type: 'expense', category: 'Synthetic expense', date: '2026-08-03',
+    });
+    await db.doc(`_accountLifecycle/${clearingUid}`).set({ clearing: true });
+
+    const failures = [];
+    function check(label, passed) {
+        console.info(`${passed ? 'PASS' : 'FAIL'} ${label}`);
+        if (!passed) failures.push(label);
+    }
+    const temp = fs.mkdtempSync(path.join(tmpdir(), 'payment-baseline-cli-'));
+    const report = path.join(temp, 'baseline.json');
+    const script = path.join(__dirname, 'payment-baseline.cjs');
+    const unexpectedMarker = 'synthetic-unexpected-error-detail';
+    const totals = created => `Totals: 2 user(s), 1 skipped, 1 transactions, 0 already had receipts, 1 to create, ${created} created, 0 mismatches\n`;
+    const markers = [
+        [uid, 'scanned user ID'], [clearingUid, 'clearing user ID'],
+        [transactionId, 'transaction ID'], [account.path, 'document path'],
+        [String(Math.round(amount * 100)), 'diagnostic amount'], [String(amount), 'raw amount'],
+        [new Date(write.writeTime.toMillis()).toISOString(), 'transaction write timestamp'],
+        [unexpectedMarker, 'unexpected error detail'],
+    ];
+    try {
+        for (const [label, args, code, stdout, stderr] of [
+            ['dry run', ['--report', report], 0, totals(0), ''],
+            ['quiet window', ['--apply'], 1, totals(0), 'Baseline stopped: transactions were written inside the quiet window\n'],
+            ['require complete', ['--require-complete'], 1, totals(0), 'Baseline stopped: payment receipts are incomplete\n'],
+            ['apply', ['--apply', '--quiet-minutes', '0'], 0, totals(1), ''],
+            ['unexpected error', ['--report', path.join(temp, unexpectedMarker, 'baseline.json')],
+                1, '', 'Baseline stopped: an unexpected error (details withheld)\n'],
+        ]) {
+            const result = spawnSync(process.execPath, [
+                script, '--project', process.env.GCLOUD_PROJECT, '--user', uid, '--user', clearingUid, ...args,
+            ], { encoding: 'utf8' });
+            check(`${label}: exit ${code}`, !result.error && result.status === code);
+            check(`${label}: exact stdout`, result.stdout === stdout);
+            check(`${label}: exact stderr`, result.stderr === stderr);
+            for (const [marker, detail] of markers) {
+                check(`${label}: no ${detail} in stdout or stderr`, !`${result.stdout}${result.stderr}`.includes(marker));
+            }
+        }
+        const rows = fs.existsSync(report) ? JSON.parse(fs.readFileSync(report, 'utf8')) : [];
+        const diagnostic = rows[0]?.ruleDifferences.find(row => row.transactionId === transactionId);
+        check('local JSON preserves the diagnostic path and amount', diagnostic?.legacy[account.path] === -7183);
+    } finally {
+        fs.rmSync(report, { force: true });
+        fs.rmdirSync(temp);
+    }
+    assert.deepEqual(failures, []);
 });
