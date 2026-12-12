@@ -90,6 +90,15 @@ valid_run() {
     run_row .github/workflows/ci.yml push main "$GITHUB_SHA" "$@"
 }
 curl() {
+    if [[ "$fixture" == deadline-edge ]]; then
+        local arg previous='' limit=unset
+        for arg in "$@"; do
+            if [[ "$previous" == --max-time ]]; then limit=$arg; break; fi
+            previous=$arg
+        done
+        printf '%s\n' "$limit" > curl-calls
+        return 22
+    fi
     local command_line=" $* "
     [[ "$command_line" == *" --fail "* &&
        "$command_line" == *" branch=main "* &&
@@ -112,10 +121,15 @@ curl() {
             valid_run 2026-12-12T22:00:00Z 10 1 completed success
             return ;;
         none-then-success) (( poll == 0 )) && return 0 ;;
-        queued-then-success|running-then-success|queued-timeout)
-            if [[ "$fixture" == queued-timeout ]] || (( poll == 0 )); then
+        queued-then-success|running-then-success|requested-then-success|pending-then-success|waiting-then-success|queued-timeout|pending-timeout)
+            if [[ "$fixture" == *-timeout ]] || (( poll == 0 )); then
                 local state=queued
-                [[ "$fixture" != running-then-success ]] || state=in_progress
+                case "$fixture" in
+                    running-then-success) state=in_progress ;;
+                    requested-then-success) state=requested ;;
+                    pending-*) state=pending ;;
+                    waiting-then-success) state=waiting ;;
+                esac
                 valid_run 2026-12-12T22:00:00Z 10 1 "$state" ''
                 return
             fi ;;
@@ -142,51 +156,79 @@ sleep() {
     (( mock_elapsed <= 1200 )) || exit 92
     SECONDS=$mock_elapsed
     poll=$((poll + 1))
+    if [[ "$fixture" == pending-timeout ]]; then
+        SECONDS=$deadline
+        printf 'deadline reached after polling\n' > clock-event
+    fi
 }
 
 expect_guard() {
     local file="$1" expected_code="$2" expected_output="$3" output code
-    (set -e -o pipefail; source "./$file") > guard-output 2>&1
+    (
+        set -e -o pipefail
+        if [[ "$fixture" == deadline-edge ]]; then
+            set -T
+            trap 'if [[ "$BASH_COMMAND" == remaining=* ]]; then
+                SECONDS=$deadline
+                printf "deadline reached inside loop\n" > clock-event
+                trap - DEBUG
+            fi' DEBUG
+        fi
+        source "./$file"
+    ) > guard-output 2>&1
     code=$?
     IFS= read -r -d '' output < guard-output || :
     if [[ -n "$expected_output" ]]; then expected_output+=$'\n'; fi
-    [[ "$code" == "$expected_code" && "$output" == "$expected_output" ]]
+    [[ "$code" == "$expected_code" && "$output" == "$expected_output" ]] || return 1
+    case "$fixture" in
+        pending-timeout) [[ -s clock-event ]] ;;
+        deadline-edge)
+            if [[ -s curl-calls ]]; then
+                IFS= read -r limit < curl-calls
+                printf 'curl called after deadline with --max-time %s\n' "$limit"
+            fi
+            [[ -s clock-event && ! -s curl-calls ]] ;;
+    esac
 }
 `;
 
-function checkGuards(cases: GuardCase[]) {
+function runIsolatedBash(harness: string, fixtures: Record<string, string>) {
     const directory = mkdtempSync(join(tmpdir(), 'deploy-guards-'));
     const files: string[] = [];
-    function fixture(name: string, contents: string) {
-        writeFileSync(join(directory, name), contents);
-        files.push(name);
-        return name;
-    }
     try {
-        fixture('guard-output', '');
-        for (const [guard, name] of Object.entries(guardSteps)) {
-            fixture(`guard-${guard}`, script(named(name)) || 'exit 98');
+        for (const [name, contents] of Object.entries({ ...fixtures, harness })) {
+            writeFileSync(join(directory, name), contents);
+            files.push(name);
         }
-        for (const [n, value] of confirmations.entries()) {
-            fixture(`event-${n}.json`, `${JSON.stringify({ inputs: { confirm: value } })}\n`);
-        }
-        const commands = cases.map(({ label, setup, checks }) => {
-            const guards = checks.map(([guard, refusal]) =>
-                `expect_guard guard-${guard} ${refusal ? 1 : 0} ${shellQuote(refusal)} || passed=0`);
-            return `${setup}\npassed=1\n${guards.join('\n')}\nprintf '%s %s\\n' "$passed" ${shellQuote(label)}`;
-        });
-        const harness = fixture('harness', `${shellHarness}\n${commands.join('\n')}\n`);
-        const result = spawnSync('bash', ['--noprofile', '--norc', '-c',
-            'exec env -i HOME="$PWD" TMP="$PWD" PATH="$PWD" "$BASH" --noprofile --norc "$1"', 'bash', harness],
+        return spawnSync('bash', ['--noprofile', '--norc', '-c',
+            'exec env -i HOME="$PWD" TMP="$PWD" PATH="$PWD" "$BASH" --noprofile --norc harness'],
         { cwd: directory, encoding: 'utf8', env: { PATH: process.env.PATH ?? '', SystemRoot: process.env.SystemRoot ?? '' } });
-        const passed = new Set(result.stdout?.split('\n').filter(line => line.startsWith('1 ')).map(line => line.slice(2)));
-        for (const { label } of cases) console.info(`${passed.has(label) ? 'PASS' : 'FAIL'} ${label}`);
-        expect({ status: result.status, stderr: result.stderr }).toEqual({ status: 0, stderr: '' });
-        expect(cases.filter(({ label }) => !passed.has(label)).map(({ label }) => label)).toEqual([]);
     } finally {
         for (const file of files) unlinkSync(join(directory, file));
         rmdirSync(directory);
     }
+}
+
+function checkGuards(cases: GuardCase[]) {
+    const fixtures: Record<string, string> = { 'guard-output': '', 'clock-event': '', 'curl-calls': '' };
+    for (const [guard, name] of Object.entries(guardSteps)) {
+        fixtures[`guard-${guard}`] = script(named(name)) || 'exit 98';
+    }
+    for (const [n, value] of confirmations.entries()) {
+        fixtures[`event-${n}.json`] = `${JSON.stringify({ inputs: { confirm: value } })}\n`;
+    }
+    const commands = cases.map(({ label, setup, checks }) => {
+        const guards = checks.map(([guard, refusal]) =>
+            `expect_guard guard-${guard} ${refusal ? 1 : 0} ${shellQuote(refusal)} || passed=0`);
+        return `${setup}\npassed=1\n${guards.join('\n')}\nprintf '%s %s\\n' "$passed" ${shellQuote(label)}`;
+    });
+    const result = runIsolatedBash(`${shellHarness}\n${commands.join('\n')}\n`, fixtures);
+    const output = result.stdout?.split('\n') ?? [];
+    const passed = new Set(output.filter(line => line.startsWith('1 ')).map(line => line.slice(2)));
+    for (const line of output.filter(line => line.startsWith('curl called after deadline'))) console.info(line);
+    for (const { label } of cases) console.info(`${passed.has(label) ? 'PASS' : 'FAIL'} ${label}`);
+    expect({ status: result.status, stderr: result.stderr }).toEqual({ status: 0, stderr: '' });
+    expect(cases.filter(({ label }) => !passed.has(label)).map(({ label }) => label)).toEqual([]);
 }
 
 it('keeps the production workflows gated and baseline diagnostics private', () => {
@@ -269,6 +311,60 @@ it.each([
     ['newer-failure', false], ['failed-rerun', false], ['none-then-success', true],
     ['queued-then-success', true], ['running-then-success', true], ['queued-timeout', false],
     ['api-error', false], ['success', true],
+    ['requested-then-success', true], ['pending-then-success', true], ['waiting-then-success', true],
+    ['pending-timeout', false], ['deadline-edge', false],
 ] as const)('checks main CI guard fixture %s', (name, accepts) => {
     checkGuards([{ label: `main CI guard fixture ${name}`, setup: `fixture=${name}; poll=0; SECONDS=0`, checks: [['ci', accepts ? '' : ciRefusal]] }]);
+});
+
+it.each([
+    ['only a composite index is ready', { usesAncestorConfig: true }, false],
+    ['the userId field index is ready', { indexes: [{ queryScope: 'COLLECTION_GROUP', state: 'READY' }] }, true],
+    ['the userId field index is creating', { indexes: [{ queryScope: 'COLLECTION_GROUP', state: 'CREATING' }] }, false],
+] as const)('checks the bnpl_plans single-field index when %s', (name, indexConfig, ready) => {
+    const probeStep = steps(job(readWorkflow('prod-smoke'), 'config'))
+        .find(step => step.startsWith('name: Check production configuration\n')) ?? '';
+    const stubs = String.raw`
+SA=fixture-key
+RUNNER_TEMP="$PWD"
+gcloud() {
+    if [[ "$2" == print-access-token ]]; then printf 'fixture-token\n'; fi
+}
+curl() {
+    local body url
+    for url in "$@"; do :; done
+    case "$url" in
+        'https://firestore.googleapis.com/v1/projects/purple-planning/databases/(default)/collectionGroups/bnpl_plans/indexes')
+            IFS= read -r body < composite.json ;;
+        'https://firestore.googleapis.com/v1/projects/purple-planning/databases/(default)/collectionGroups/bnpl_plans/fields/userId')
+            IFS= read -r body < field.json ;;
+        'https://firebase.googleapis.com/v1beta1/projects/purple-planning/webApps?pageSize=1')
+            body='{"apps":[{"appId":"fixture"}]}' ;;
+        *) return 22 ;;
+    esac
+    printf '%s\n200' "$body"
+}
+jq() {
+    local body ready_entry='{"queryScope":"COLLECTION_GROUP","state":"READY"}'
+    IFS= read -r body
+    case "$2" in
+        '.indexes | type == "array" and any(.[]; .queryScope == "COLLECTION_GROUP" and .state == "READY")')
+            [[ "$body" == '{"indexes":['*"$ready_entry"* ]] ;;
+        '.indexConfig.indexes | type == "array" and any(.[]; .queryScope == "COLLECTION_GROUP" and .state == "READY")')
+            [[ "$body" == '{"indexConfig":{"indexes":['*"$ready_entry"* ]] ;;
+        '.apps | type == "array" and length > 0') [[ "$body" == '{"apps":[{'* ]] ;;
+        *) return 2 ;;
+    esac
+}
+`;
+    const result = runIsolatedBash(`${stubs}\nset -e -o pipefail\n${script(probeStep)}\n`, {
+        'composite.json': `${JSON.stringify({ indexes: ready ? [] : [{ queryScope: 'COLLECTION_GROUP', state: 'READY' }] })}\n`,
+        'field.json': `${JSON.stringify({ indexConfig })}\n`,
+        'sa.json': '',
+    });
+    const status = ready ? 0 : 1;
+    const stdout = `${ready ? 'OK' : 'NOT OK'} bnpl_plans collection-group index\nOK web app registered\n`;
+    const pass = result.status === status && result.stdout === stdout && result.stderr === '';
+    console.info(`${pass ? 'PASS' : 'FAIL'} single-field index probe when ${name}`);
+    expect({ status: result.status, stdout: result.stdout, stderr: result.stderr }).toEqual({ status, stdout, stderr: '' });
 });
