@@ -1,0 +1,892 @@
+import { test, expect, Page } from '@playwright/test';
+
+const collections = ['transactions', 'goals', 'budgets', 'accounts', 'subscriptions', 'debts', 'incomeSources', 'sinkingFunds', 'loanAllocations', 'monthlyClosures', 'settings/preferences', 'bnpl_plans'];
+async function openHarness(page: Page, mode = '') {
+    // Replace only external boundaries. The provider, its effects, forms and
+    // validation run unchanged in a real browser. No Firebase connection exists.
+    await page.route('**/src/context/AuthContext.tsx', route => route.fulfill({ contentType: 'application/javascript', body: 'export { useAuth } from "/tests/fixtures/finance-harness-auth.tsx";' }));
+    await page.route('**/src/config/firebase.ts', route => route.fulfill({ contentType: 'application/javascript', body: 'export const db = {}; export const functions = {};' }));
+    await page.route('**/node_modules/.vite/deps/firebase_firestore.js*', route => route.fulfill({ contentType: 'application/javascript', body: 'export * from "/tests/fixtures/finance-firestore.ts";' }));
+    await page.goto(`/tests/fixtures/finance-harness.html?mode=${mode}`);
+    await page.waitForFunction(() => typeof (window as any).switchUser === 'function');
+}
+async function switchUser(page: Page, uid: string | null) {
+    await page.evaluate(uid => (window as any).switchUser(uid), uid);
+    await expect.poll(async () => (await state(page)).uid).toBe(uid);
+    if (uid) await page.waitForFunction(uid => (window as any).firestoreHarness.subscriptions().some((s: any) => s.path === `users/${uid}/accounts`), uid);
+}
+async function deliver(page: Page, uid: string, name: string, data: any[] = [], stale = false) {
+    await page.evaluate(args => (window as any).firestoreHarness.deliver(...args), [uid, name, data, stale]);
+}
+async function load(page: Page, uid: string, rows: Record<string, any[]> = {}, except: string[] = []) {
+    for (const name of collections.filter(n => !except.includes(n))) await deliver(page, uid, name, rows[name] ?? []);
+}
+const state = async (page: Page) => JSON.parse(await page.getByTestId('finance').innerText());
+
+test('Planning budget uses category refunds and monthly overrides rather than all spending', async ({ page }) => {
+    await openHarness(page, 'planning'); await switchUser(page, 'alice');
+    const month = new Date().toLocaleDateString('en-CA').slice(0, 7);
+    await load(page, 'alice', { budgets: [
+        { id: 'global', category: 'Food', limit: 500, spent: 0 },
+        { id: 'food', category: 'food', month, limit: 100, spent: 0 }
+    ], transactions: [
+        { id: 'expense', type: 'expense', category: 'Food', amount: 40, date: `${month}-01`, description: 'Food' },
+        { id: 'refund', type: 'income', category: 'FOOD', amount: 10, date: `${month}-02`, description: 'Refund' },
+        { id: 'other', type: 'expense', category: 'Other', amount: 20, date: `${month}-02`, description: 'Other' }
+    ] });
+    await expect(page.getByRole('heading', { name: '$30 / $100', exact: true })).toBeVisible();
+    await expect(page.getByRole('heading', { name: '$70', exact: true })).toBeVisible();
+});
+
+test('concurrent month closes earmark once without spending cash', async ({ page }) => {
+    await openHarness(page, 'month-close'); await switchUser(page, 'alice');
+    await load(page, 'alice', { goals: [{ id: 'goal', name: 'Goal', targetAmount: 500, savedAmount: 100, type: 'short-term' }] });
+    await page.getByRole('button', { name: 'Close month twice' }).click();
+    await expect(page.getByTestId('write-result')).toHaveText('[{"ok":true},{"ok":true}]');
+    expect(await page.evaluate(() => (window as any).firestoreHarness.record('users/alice/goals/goal').savedAmount)).toBe(150);
+    expect(await page.evaluate(() => (window as any).firestoreHarness.writes.filter((w: any) => /\/(transactions|accounts)\//.test(w.path)))).toEqual([]);
+    await page.getByRole('button', { name: 'Reopen month', exact: true }).click();
+    await expect(page.getByTestId('write-result')).toHaveText('{"ok":true}');
+    await page.getByRole('button', { name: 'Close month twice' }).click();
+    await expect(page.getByTestId('write-result')).toHaveText('[{"ok":true},{"ok":true}]');
+    expect(await page.evaluate(() => (window as any).firestoreHarness.record('users/alice/goals/goal').savedAmount)).toBe(150);
+    expect(await page.evaluate(() => (window as any).firestoreHarness.record('users/alice/monthlyClosures/2026-09').status)).toBe('draft');
+});
+
+test('month close preserves legacy protection and refuses changing a closed successor allowance', async ({ page }) => {
+    await openHarness(page, 'month-close'); await switchUser(page, 'alice');
+    await load(page, 'alice', { goals: [{ id: 'goal', name: 'Goal', targetAmount: 500, savedAmount: 100, type: 'short-term' }] });
+    const closure = { id: '2026-09', isClosed: true, status: 'finalized', dateClosed: '2026-09-30', totalSpend: 0, totalLimit: 50, surplus: 50, selectedAction: 'sinking_fund', targetGoalId: 'goal' };
+    await page.evaluate(value => (window as any).firestoreHarness.seed('users/alice/monthlyClosures/2026-09', value), closure);
+    await page.evaluate(() => (window as any).monthCommands.reopen('2026-09'));
+    expect(await page.evaluate(value => (window as any).monthCommands.close({ ...value, selectedAction: 'rollover' }, 'rollover'), closure)).toEqual({ ok: true });
+    await page.evaluate(() => (window as any).monthCommands.reopen('2026-09'));
+    expect(await page.evaluate(value => (window as any).monthCommands.close(value, 'goal'), closure)).toMatchObject({ ok: false });
+    expect(await page.evaluate(() => (window as any).firestoreHarness.record('users/alice/goals/goal').savedAmount)).toBe(100);
+    await page.evaluate(() => (window as any).firestoreHarness.seed('users/alice/monthlyClosures/2026-10', { status: 'finalized' }));
+    await page.evaluate(() => (window as any).firestoreHarness.seed('users/alice/monthlyClosures/2026-09', { status: 'draft' }));
+    expect(await page.evaluate(value => (window as any).monthCommands.close({ ...value, selectedAction: 'debt' }, 'blocked'), closure)).toMatchObject({ ok: false });
+});
+
+test('a stale draft cannot reopen a closed month', async ({ page }) => {
+    await openHarness(page, 'month-close'); await switchUser(page, 'alice'); await load(page, 'alice');
+    await page.evaluate(() => (window as any).firestoreHarness.seed('users/alice/monthlyClosures/2026-09', { status: 'finalized', isClosed: true }));
+    expect(await page.evaluate(() => (window as any).monthCommands.draft({ id: '2026-09', status: 'draft', isClosed: false }))).toBe(false);
+    expect(await page.evaluate(() => (window as any).firestoreHarness.record('users/alice/monthlyClosures/2026-09').status)).toBe('finalized');
+});
+
+test('manual budget income adds carry once despite a legacy rollover row', async ({ page }) => {
+    await openHarness(page, 'budget'); await switchUser(page, 'alice');
+    const now = new Date(); const month = now.toLocaleDateString('en-CA').slice(0, 7);
+    const previous = new Date(now.getFullYear(), now.getMonth() - 1, 1).toLocaleDateString('en-CA').slice(0, 7);
+    await load(page, 'alice', { monthlyClosures: [{ id: previous, effectsVersion: 1, carryAmount: 50 }], transactions: [{ id: 'legacy', date: `${month}-01`, type: 'income', amount: 50, category: 'Rollover Surplus', description: 'Surplus from prior month' }] });
+    await page.getByRole('button', { name: 'Select Strategy', exact: true }).first().click();
+    await page.getByPlaceholder('Enter amount').fill('1000');
+    await expect(page.getByText('Based on your history, we suggest budgeting with', { exact: false })).toContainText('$1,050');
+});
+
+test('refused debt target stays editable and saves no derived calendar rows', async ({ page }) => {
+    await openHarness(page, 'debt-forecast'); await switchUser(page, 'alice');
+    await load(page, 'alice', { debts: [{ id: 'loan', name: 'Target loan', type: 'loan', balance: 1000, minPayment: 50, rate: 5 }] });
+    await page.waitForFunction(() => (window as any).firestoreHarness.subscriptions().filter((row: any) => row.path === 'users/alice/settings/preferences').length >= 2);
+    await deliver(page, 'alice', 'settings/preferences', [{ id: 'preferences' }]);
+    await page.getByRole('button', { name: 'Debt options for Target loan' }).click();
+    await page.getByRole('button', { name: /Adjust Target/ }).click();
+    await page.getByRole('spinbutton', { name: 'Monthly target', exact: true }).fill('100');
+    await page.evaluate(() => (window as any).firestoreHarness.holdWrites());
+    await page.getByRole('button', { name: 'Save Target' }).click();
+    await expect(page.getByRole('button', { name: 'Saving…', exact: true })).toBeDisabled();
+    await page.keyboard.press('Escape'); await expect(page.getByRole('dialog')).toBeVisible();
+    await page.evaluate(() => (window as any).firestoreHarness.settleWrites(false));
+    await expect(page.getByRole('spinbutton', { name: 'Monthly target', exact: true })).toHaveValue('100');
+    await page.getByRole('button', { name: 'Save Target' }).click();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    expect(await page.evaluate(() => (window as any).firestoreHarness.record('users/alice/debts/loan'))).toMatchObject({ balance: 1000, targetPayment: 100 });
+    expect(await page.evaluate(() => (window as any).firestoreHarness.record('users/alice/debts/loan').projectedInstallments)).toBeUndefined();
+    await page.getByRole('button', { name: 'Snowball Smallest Balance', exact: true }).click();
+    await page.evaluate(() => (window as any).firestoreHarness.holdWrites());
+    await page.getByRole('button', { name: /Save Plan/ }).click();
+    await expect(page.getByRole('button', { name: 'Snowball Smallest Balance', exact: true })).toBeDisabled();
+    await page.evaluate(() => (window as any).firestoreHarness.settleWrites(false));
+    await expect(page.getByRole('button', { name: /Save Plan/ })).toBeEnabled();
+    expect(await page.evaluate(() => (window as any).firestoreHarness.record('users/alice/settings/preferences')?.payoffPlan)).toBeUndefined();
+    await page.getByRole('button', { name: /Save Plan/ }).click();
+    await expect.poll(() => page.evaluate(() => (window as any).firestoreHarness.record('users/alice/settings/preferences').payoffPlan?.strategy)).toBe('snowball');
+    expect(await page.evaluate(() => (window as any).firestoreHarness.record('users/alice/settings/preferences').debtStrategy)).toBe('snowball');
+});
+
+test('goal contributions retain a refused form and add to the stored balance despite a delayed snapshot', async ({ page }) => {
+    await openHarness(page, 'funds'); await switchUser(page, 'alice');
+    await load(page, 'alice', { goals: [{ id: 'goal', name: 'Synthetic goal', targetAmount: 500, savedAmount: 100, type: 'short-term' }] });
+    await page.getByRole('button', { name: 'Contribute', exact: false }).click();
+    await page.getByPlaceholder('0.00').fill('50');
+    await page.evaluate(() => (window as any).firestoreHarness.holdWrites());
+    await page.getByRole('button', { name: 'Add Funds', exact: false }).click();
+    await expect(page.getByRole('button', { name: /Add Funds|Saving/ }).last()).toBeDisabled();
+    await expect.poll(() => page.evaluate(() => (window as any).firestoreHarness.writes.filter((w: any) => w.path.includes('/goalCommands/')).length)).toBe(1);
+    await page.evaluate(() => (window as any).firestoreHarness.settleWrites(false));
+    await expect(page.getByPlaceholder('0.00')).toHaveValue('50');
+    await page.getByRole('button', { name: 'Add Funds', exact: false }).click();
+    await expect(page.getByPlaceholder('0.00')).toHaveCount(0);
+    await page.getByRole('button', { name: 'Contribute', exact: false }).click();
+    await page.getByPlaceholder('0.00').fill('25');
+    await page.getByRole('button', { name: 'Add Funds', exact: false }).click();
+    await expect.poll(() => page.evaluate(() => (window as any).firestoreHarness.record('users/alice/goals/goal').savedAmount)).toBe(175);
+    expect(await page.evaluate(() => (window as any).firestoreHarness.writes.filter((w: any) => /\/(transactions|accounts)\//.test(w.path)))).toEqual([]);
+});
+
+test('goal Add Funds opens a usable contribution form', async ({ page }) => {
+    await openHarness(page, 'goals'); await switchUser(page, 'alice');
+    await load(page, 'alice', { goals: [{ id: 'goal', name: 'Synthetic goal', targetAmount: 500, savedAmount: 100, type: 'short-term' }] });
+    await page.getByRole('button', { name: 'Add Funds', exact: false }).click();
+    await expect(page.getByRole('dialog', { name: /Contribute/ })).toBeVisible();
+});
+
+test('goal command retry applies once and independent contributions both survive', async ({ page }) => {
+    await openHarness(page, 'goal-commands'); await switchUser(page, 'alice');
+    await load(page, 'alice', { goals: [{ id: 'goal', name: 'Goal', targetAmount: 500, savedAmount: 100, type: 'short-term' }] });
+    await page.getByRole('button', { name: 'Retry concurrent goal contributions' }).click();
+    await expect(page.getByTestId('write-result')).toHaveText('[{"ok":true},{"ok":true},{"ok":true}]');
+    expect(await page.evaluate(() => (window as any).firestoreHarness.record('users/alice/goals/goal').savedAmount)).toBe(175);
+    expect(await page.evaluate(() => (window as any).firestoreHarness.writes.filter((w: any) => w.path.includes('/goalCommands/')).length)).toBe(2);
+});
+
+test('goal editor retains local first-of-month date and permits removing its deadline', async ({ page }) => {
+    await openHarness(page, 'fund-editor'); await switchUser(page, 'alice');
+    await load(page, 'alice', { goals: [{ id: 'goal', name: 'Goal', targetAmount: 500, savedAmount: 100, monthlyContribution: 40, deadline: '2027-01-01', type: 'short-term' }] });
+    await page.getByRole('button', { name: 'Edit', exact: true }).click();
+    await expect(page.locator('input[type=date]')).toHaveValue('2027-01-01');
+    await page.locator('input[type=date]').fill('');
+    await page.getByRole('button', { name: 'Update Goal', exact: false }).click();
+    await expect(page.locator('input[type=date]')).toHaveCount(0);
+    expect(await page.evaluate(() => (window as any).firestoreHarness.record('users/alice/goals/goal').deadline ?? null)).toBeNull();
+});
+
+test('goal metadata edit does not overwrite a contribution made while the editor is open', async ({ page }) => {
+    await openHarness(page, 'fund-editor'); await switchUser(page, 'alice');
+    await load(page, 'alice', { goals: [{ id: 'goal', name: 'Goal', targetAmount: 500, savedAmount: 100, monthlyContribution: 40, type: 'short-term' }] });
+    await page.getByRole('button', { name: 'Edit', exact: true }).click();
+    await page.evaluate(() => { const h = (window as any).firestoreHarness; h.seed('users/alice/goals/goal', { ...h.record('users/alice/goals/goal'), savedAmount: 175, monthlyContribution: 65 }); });
+    await page.getByPlaceholder('e.g. Dream Vacation').fill('Renamed goal');
+    await page.getByRole('button', { name: 'Update Goal', exact: false }).click();
+    await expect(page.locator('input[type=date]')).toHaveCount(0);
+    expect(await page.evaluate(() => (window as any).firestoreHarness.record('users/alice/goals/goal').savedAmount)).toBe(175);
+    expect(await page.evaluate(() => (window as any).firestoreHarness.record('users/alice/goals/goal').monthlyContribution)).toBe(65);
+});
+
+test('goal simulator commits monthly and one-time earmarks together and resets the next preview', async ({ page }) => {
+    await openHarness(page, 'goals'); await switchUser(page, 'alice');
+    await load(page, 'alice', { goals: [{ id: 'goal', name: 'Goal', targetAmount: 500, savedAmount: 100, monthlyContribution: 40, type: 'short-term' }] });
+    await page.getByText('\"What-If\" Simulator', { exact: true }).click();
+    await page.locator('input[type=range]').fill('50');
+    await page.getByPlaceholder('0', { exact: true }).fill('25');
+    await page.getByRole('button', { name: /Commit to This Plan/ }).click();
+    await expect.poll(() => page.evaluate(() => (window as any).firestoreHarness.record('users/alice/goals/goal').savedAmount)).toBe(125);
+    expect(await page.evaluate(() => (window as any).firestoreHarness.record('users/alice/goals/goal').monthlyContribution)).toBe(90);
+    await page.getByText('\"What-If\" Simulator', { exact: true }).click();
+    await expect(page.locator('input[type=range]')).toHaveValue('0');
+    await expect(page.getByPlaceholder('0', { exact: true })).toHaveValue('0');
+});
+
+test('concurrent invoice commands create only one source-linked income row', async ({ page }) => {
+    await openHarness(page, 'invoice'); await switchUser(page, 'alice');
+    await load(page, 'alice', { incomeSources: [{ id: 'gig', name: 'Synthetic gig', type: 'gig', frequency: 'variable', expectedMonthly: 100, receivedThisMonth: 0,
+        pendingInvoices: [{ id: 'invoice', amount: 100, description: 'Synthetic invoice', dueDate: '2026-09-14', status: 'pending' }] }] });
+    await page.getByRole('button', { name: 'Retry invoice', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Invoice attempts complete' })).toBeVisible();
+    const writes = await page.evaluate(() => (window as any).firestoreHarness.writes.filter((w: any) => w.path.includes('/transactions/')));
+    expect(new Set(writes.map((w: any) => w.path)).size).toBe(1);
+    expect(writes[0].value).toMatchObject({ sourceId: 'gig', linkedInvoiceId: 'invoice' });
+    await page.getByRole('button', { name: 'Add another invoice' }).click();
+    await expect.poll(() => page.evaluate(() => (window as any).firestoreHarness.record('users/alice/incomeSources/gig').pendingInvoices.length)).toBe(2);
+    expect(await page.evaluate(() => (window as any).firestoreHarness.record('users/alice/incomeSources/gig').pendingInvoices[0].status)).toBe('paid');
+});
+
+test('income refuses failed edits and retries a pending deposit without a second transaction identity', async ({ page }) => {
+    await openHarness(page, 'income'); await switchUser(page, 'alice');
+    await load(page, 'alice', { accounts: [{ id: 'cash', name: 'Deposit cash', type: 'checking', balance: 1000 }],
+        incomeSources: [{ id: 'salary', name: 'Synthetic salary', type: 'salary', frequency: 'monthly', expectedMonthly: 100, receivedThisMonth: 0 }] });
+    await page.getByRole('button', { name: 'Log Income', exact: true }).first().click();
+    await page.getByPlaceholder('0.00').first().fill('100');
+    await page.locator('select').filter({ hasText: 'No Account Linked' }).selectOption('account:cash');
+    await page.evaluate(() => (window as any).firestoreHarness.holdWrites());
+    await page.getByRole('dialog').getByRole('button', { name: 'Log Income', exact: true }).click();
+    await expect(page.getByRole('dialog').getByRole('button', { name: /Saving/ })).toBeDisabled();
+    await page.evaluate(() => (window as any).firestoreHarness.settleWrites(false));
+    await expect(page.getByRole('dialog').getByRole('button', { name: 'Log Income', exact: true })).toBeEnabled();
+    await expect(page.getByPlaceholder('0.00').first()).toHaveValue('100');
+    await page.getByRole('dialog').getByRole('button', { name: 'Log Income', exact: true }).click();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    const writes = await page.evaluate(() => (window as any).firestoreHarness.writes.filter((w: any) => w.path.includes('/transactions/')));
+    expect(writes).toHaveLength(2);
+    expect(writes[0].path).toBe(writes[1].path);
+    expect(writes[1].value.sourceAccountId).toBe('cash');
+    await deliver(page, 'alice', 'transactions', [writes[1].value]);
+    await page.getByText(writes[1].value.description, { exact: true }).locator('../..').getByRole('button').click();
+    await page.getByRole('button', { name: 'Edit', exact: true }).click();
+    await page.getByPlaceholder('0.00').first().fill('150');
+    await deliver(page, 'alice', 'incomeSources', [{ id: 'salary', name: 'Synthetic salary', type: 'salary', frequency: 'monthly', expectedMonthly: 100, receivedThisMonth: 0, lastReceived: '2026-09-14' }]);
+    await expect(page.getByPlaceholder('0.00').first()).toHaveValue('150');
+    await page.evaluate(() => (window as any).firestoreHarness.holdWrites());
+    await page.getByRole('button', { name: 'Save Changes', exact: true }).click();
+    await page.evaluate(() => (window as any).firestoreHarness.settleWrites(false));
+    await expect(page.getByRole('button', { name: 'Save Changes', exact: true })).toBeEnabled();
+    await expect(page.getByPlaceholder('0.00').first()).toHaveValue('150');
+    await expect(page.getByText('Income entry updated', { exact: true })).toHaveCount(0);
+});
+
+test('a refused pending delete cannot restore the previous user budget into the next account', async ({ page }) => {
+    await openHarness(page, 'save'); await switchUser(page, 'alice');
+    await load(page, 'alice', { budgets: [{ id: 'original', category: 'Alice budget', limit: 100, spent: 0 }] });
+    await page.evaluate(() => (window as any).firestoreHarness.holdWrites());
+    await page.getByRole('button', { name: 'Delete escaped budget' }).click();
+    await switchUser(page, 'bob'); await load(page, 'bob');
+    await page.evaluate(() => (window as any).firestoreHarness.settleWrites(false));
+    await expect(page.getByText('Failed to save. Your change may not have been stored.')).toBeVisible();
+    expect((await state(page)).budgets).toEqual([]);
+});
+
+test('refused budget delete preserves the confirmation and restores the budget', async ({ page }) => {
+    await page.route('**/node_modules/.vite/deps/firebase_functions.js*', route => route.fulfill({ contentType: 'application/javascript', body: 'export const httpsCallable = () => async () => ({ data: {} });' }));
+    await openHarness(page, 'budget'); await switchUser(page, 'alice');
+    const now = new Date(); const month = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+    await load(page, 'alice', { budgets: [{ id: 'original', category: 'Original category', month, type: 'need', limit: 100, spent: 0 }],
+        'settings/preferences': [{ budgetActive: true, budgetStrategy: '50-30-20', onboardingCompleted: true }] });
+    await page.getByTitle('Delete Budget', { exact: true }).click();
+    await page.evaluate(() => (window as any).firestoreHarness.holdWrites());
+    await page.getByRole('dialog').getByRole('button', { name: 'Delete' }).click();
+    await expect(page.getByRole('dialog')).toBeVisible();
+    await page.evaluate(() => (window as any).firestoreHarness.settleWrites(false));
+    await expect(page.getByRole('dialog').getByRole('button', { name: 'Delete' })).toBeEnabled();
+    expect((await state(page)).budgets[0].id).toBe('original');
+    await expect(page.getByText('Budget deleted', { exact: true })).toHaveCount(0);
+});
+
+test('budget edit keeps its document and a refused save retains the editor', async ({ page }) => {
+    await page.route('**/node_modules/.vite/deps/firebase_functions.js*', route => route.fulfill({ contentType: 'application/javascript', body: 'export const httpsCallable = () => async () => ({ data: {} });' }));
+    await openHarness(page, 'budget'); await switchUser(page, 'alice');
+    const month = new Date().toISOString().slice(0, 7);
+    await load(page, 'alice', { budgets: [{ id: 'original', category: 'Original category', month, type: 'need', limit: 100, spent: 0, dueDate: 5 }],
+        'settings/preferences': [{ budgetActive: true, budgetStrategy: '50-30-20', onboardingCompleted: true }] });
+    await page.getByTitle('Edit Budget', { exact: true }).click();
+    await page.getByPlaceholder('0.00').fill('150');
+    await page.evaluate(() => (window as any).firestoreHarness.holdWrites());
+    await page.getByRole('button', { name: 'Save Changes', exact: true }).click();
+    await expect(page.getByRole('dialog', { name: 'Edit Budget' })).toBeVisible();
+    await expect.poll(() => page.evaluate(() => (window as any).firestoreHarness.writes.length)).toBe(1);
+    expect(await page.evaluate(() => (window as any).firestoreHarness.writes[0].path)).toBe('users/alice/budgets/original');
+    await page.evaluate(() => (window as any).firestoreHarness.settleWrites(false));
+    await expect(page.getByRole('button', { name: 'Save Changes', exact: true })).toBeEnabled();
+    await expect(page.getByPlaceholder('e.g., Groceries, Rent, Entertainment')).toHaveValue('Original category');
+    await page.locator('select').filter({ hasText: 'No reminder' }).selectOption('');
+    await page.getByRole('button', { name: 'Save Changes', exact: true }).click();
+    await expect(page.getByRole('dialog', { name: 'Edit Budget' })).toBeHidden();
+    expect(await page.evaluate(() => (window as any).firestoreHarness.record('users/alice/budgets/original').dueDate)).toBeUndefined();
+});
+
+async function openExpenseEdit(page: Page) {
+    await page.route('**/node_modules/.vite/deps/firebase_functions.js*', route => route.fulfill({ contentType: 'application/javascript', body: 'export const httpsCallable = () => async () => ({ data: {} });' }));
+    await openHarness(page, 'expense'); await switchUser(page, 'alice');
+    await load(page, 'alice', { accounts: [{ id: 'a', name: 'Cash A', type: 'checking', balance: 900 }, { id: 'b', name: 'Cash B', type: 'checking', balance: 1000 }],
+        transactions: [{ id: 'expense', type: 'expense', amount: 100, date: '2026-09-01', description: 'Synthetic expense', category: 'Food', sourceAccountId: 'a', linkedSubscriptionDate: '2026-09-01' }] });
+}
+
+test('expense edit loads the payer and persists both a changed payer and explicit unlink', async ({ page }) => {
+    await openExpenseEdit(page);
+    const payer = page.locator('select').filter({ has: page.locator('option[value="account:b"]') });
+    await expect(payer).toHaveValue('account:a');
+    await payer.selectOption('account:b');
+    await page.getByRole('button', { name: 'Save Changes' }).click();
+    await expect.poll(() => page.evaluate(() => (window as any).firestoreHarness.record('users/alice/transactions/expense').sourceAccountId)).toBe('b');
+    expect(await page.evaluate(() => (window as any).firestoreHarness.record('users/alice/transactions/expense').linkedSubscriptionDate)).toBe('2026-09-01');
+    await payer.selectOption('');
+    await page.getByRole('button', { name: 'Save Changes' }).click();
+    await expect.poll(() => page.evaluate(() => (window as any).firestoreHarness.record('users/alice/transactions/expense').sourceAccountId)).toBeUndefined();
+});
+
+test('a queued expense remains pending until confirmed, then a refused write keeps input editable', async ({ page }) => {
+    await openExpenseEdit(page);
+    await page.evaluate(() => (window as any).firestoreHarness.holdWrites());
+    await page.getByRole('button', { name: 'Save Changes' }).click();
+    await expect(page.getByText('Waiting for server confirmation. Your change is not confirmed yet.')).toBeVisible({ timeout: 5000 });
+    await expect(page.getByRole('button', { name: 'Saving…' })).toBeDisabled();
+    await expect(page.getByRole('button', { name: 'Cancel', exact: true })).toBeDisabled();
+    await expect(page.getByRole('button', { name: 'Close dialog' })).toBeDisabled();
+    expect(await page.evaluate(() => (window as any).firestoreHarness.writes.length)).toBe(1);
+    await page.evaluate(() => (window as any).firestoreHarness.settleWrites(false));
+    await expect(page.getByRole('button', { name: 'Save Changes' })).toBeEnabled();
+    await expect(page.getByText('Failed to save. Your change may not have been stored.')).toBeVisible();
+});
+
+test('invalid input returns a refusal instead of throwing from the Zod error handler', async ({ page }) => {
+    await openHarness(page, 'save'); await switchUser(page, 'alice'); await load(page, 'alice');
+    await page.getByRole('button', { name: 'Save invalid expense' }).click();
+    await expect(page.getByTestId('write-result')).toHaveText('{"ok":false,"reason":"write-failed"}');
+    expect(await page.evaluate(() => (window as any).firestoreHarness.writes)).toEqual([]);
+});
+
+test('new slash and percent budget is encoded once', async ({ page }) => {
+    await openHarness(page, 'save'); await switchUser(page, 'alice'); await load(page, 'alice');
+    await page.getByRole('button', { name: 'Save escaped budget' }).click();
+    await expect(page.getByTestId('write-result')).toHaveText('true');
+    const writes = await page.evaluate(() => (window as any).firestoreHarness.writes);
+    expect(writes.map((w: any) => w.path)).toEqual(['users/alice/budgets/food%2Fdining 10%25_2026-09']);
+});
+
+test('existing doubly encoded budget edits and deletes the same document without migration', async ({ page }) => {
+    await openHarness(page, 'save'); await switchUser(page, 'alice');
+    const storedId = 'Food%252FDining 10%2525_2026-09';
+    await load(page, 'alice', { budgets: [{ __docId: storedId, id: 'Food%2FDining 10%25_2026-09', category: 'Food/Dining 10%', month: '2026-09', limit: 100, spent: 0 }] });
+    await page.getByRole('button', { name: 'Save escaped budget' }).click();
+    await expect(page.getByTestId('write-result')).toHaveText('true');
+    await page.getByRole('button', { name: 'Delete escaped budget' }).click();
+    await expect(page.getByTestId('write-result')).toHaveText('deleted');
+    const writes = await page.evaluate(() => (window as any).firestoreHarness.writes);
+    expect(writes.map((w: any) => [w.kind, w.path])).toEqual([['set', `users/alice/budgets/${storedId}`], ['delete', `users/alice/budgets/${storedId}`]]);
+});
+
+test('BNPL retry creates one money record and leaves installment state to the server', async ({ page }) => {
+    await openHarness(page, 'payment');
+    await switchUser(page, 'alice');
+    await load(page, 'alice');
+    await page.evaluate(() => (window as any).firestoreHarness.seed('users/alice/debts/provider/bnpl_plans/plan', {
+        merchant: 'Synthetic purchase', remainingBalance: 100, status: 'active',
+        installments: [{ id: 'installment', amount: 100, dueDate: '2026-09-13', status: 'pending' }]
+    }));
+    await page.getByRole('button', { name: 'Retry installment payment' }).click();
+    await expect(page.getByRole('button', { name: 'Payment attempts complete' })).toBeVisible();
+    await expect.poll(() => page.evaluate(() => (window as any).firestoreHarness.writes.filter((w: any) => w.path.includes('/transactions/')).length)).toBeGreaterThan(0);
+    const writes = await page.evaluate(() => (window as any).firestoreHarness.writes);
+    const payments = writes.filter((w: any) => w.path.includes('/transactions/'));
+    expect(new Set(payments.map((w: any) => w.path)).size).toBe(1);
+    expect(payments[0].value).toMatchObject({ amount: 100, type: 'expense', linkedDebtId: 'provider', linkedPlanId: 'plan', linkedInstallmentId: 'installment' });
+    expect(writes.filter((w: any) => w.path.includes('/bnpl_plans/'))).toEqual([]);
+});
+
+test('BNPL schedule edit derives remaining balance and retains original date metadata', async ({ page }) => {
+    await openHarness(page, 'bnpl-edit'); await switchUser(page, 'alice'); await load(page, 'alice');
+    await page.evaluate(() => (window as any).firestoreHarness.seed('users/alice/debts/provider/bnpl_plans/plan', {
+        id: 'plan', userId: 'alice', merchant: 'Synthetic plan', totalAmount: 200, remainingBalance: 100,
+        status: 'active', frequency: 'monthly', startDate: '2026-09-01', installments: [
+            { id: 'paid', amount: 100, dueDate: '2026-09-01', status: 'paid', paidDate: '2026-09-01' },
+            { id: 'pending', amount: 100, dueDate: '2026-09-20', originalDueDate: '2026-09-15', status: 'pending' }
+        ]
+    }));
+    await page.getByRole('button', { name: 'Edit pending installment amount' }).click();
+    await expect(page.getByTestId('write-result')).toHaveText('done');
+    const write = await page.evaluate(() => (window as any).firestoreHarness.writes.find((w: any) => w.path.endsWith('/bnpl_plans/plan')));
+    expect(write.value).toMatchObject({ remainingBalance: 150, totalAmount: 250,
+        installments: [{ id: 'paid', status: 'paid', amount: 100 }, { id: 'pending', amount: 150, originalDueDate: '2026-09-15' }] });
+});
+
+test('BNPL payment refusal retains its funding account and retry writes that account once', async ({ page }) => {
+    await openHarness(page, 'legacy'); await switchUser(page, 'alice');
+    await load(page, 'alice', { accounts: [{ id: 'cash', name: 'Checking', type: 'checking', balance: 990.25 }], debts: [{ id: 'provider', type: 'bnpl', name: 'Synthetic provider', balance: 100, rate: 0, minPayment: 100 }] });
+    await expect(page.getByText('Synthetic provider', { exact: true })).toBeVisible();
+    await page.evaluate(() => {
+        const harness = (window as any).firestoreHarness;
+        const plan = { id: 'plan', merchant: 'Synthetic purchase', totalAmount: 100, remainingBalance: 100, status: 'active',
+            frequency: 'monthly', startDate: '2026-09-01', installments: [{ id: 'installment', amount: 100, dueDate: '2026-09-01', status: 'pending' }] };
+        harness.seed('users/alice/debts/provider/bnpl_plans/plan', plan);
+        harness.deliver('alice', 'debts/provider/bnpl_plans', [plan]);
+    });
+    await page.getByText('Synthetic purchase', { exact: true }).click();
+    await page.getByRole('button', { name: 'Pay', exact: true }).first().click();
+    await expect(page.getByRole('button', { name: 'Confirm', exact: true })).toBeDisabled();
+    await page.getByLabel('Pay from account').selectOption('cash');
+    await page.evaluate(() => (window as any).firestoreHarness.holdWrites());
+    await page.getByRole('button', { name: 'Confirm', exact: true }).click();
+    await expect.poll(() => page.evaluate(() => (window as any).firestoreHarness.writes.length)).toBeGreaterThan(0);
+    await page.evaluate(() => (window as any).firestoreHarness.settleWrites(false));
+    await expect(page.getByRole('heading', { name: 'Record Payment' })).toBeVisible();
+    await expect(page.getByText(/Payment of \$100.00 recorded/)).toHaveCount(0);
+    await expect(page.getByLabel('Pay from account')).toHaveValue('cash');
+    await page.getByRole('button', { name: 'Confirm', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'Record Payment' })).toHaveCount(0);
+    const writes = await page.evaluate(() => (window as any).firestoreHarness.writes.filter((w: any) => w.path.includes('/transactions/')));
+    expect(new Set(writes.map((w: any) => w.path)).size).toBe(1);
+    expect(writes.at(-1).value).toMatchObject({ sourceAccountId: 'cash', amount: 100, linkedInstallmentId: 'installment' });
+});
+
+test('editing a BNPL provider preserves its identity and balance', async ({ page }) => {
+    await openHarness(page, 'debt-editor'); await switchUser(page, 'alice');
+    await load(page, 'alice', { debts: [{ id: 'provider', type: 'bnpl', name: 'Synthetic provider', balance: 200, rate: 0, minPayment: 100, creditLimit: 1000 }] });
+    await page.getByPlaceholder('e.g., Affirm, Klarna, Afterpay').fill('Renamed provider');
+    await page.evaluate(() => (window as any).firestoreHarness.holdWrites());
+    await page.getByRole('dialog').locator('button[type="submit"]').click();
+    await expect(page.getByRole('dialog').locator('button[type="submit"]')).toBeDisabled();
+    await expect.poll(() => page.evaluate(() => (window as any).firestoreHarness.writes.length)).toBeGreaterThan(0);
+    await page.evaluate(() => (window as any).firestoreHarness.settleWrites(false));
+    await expect(page.getByPlaceholder('e.g., Affirm, Klarna, Afterpay')).toHaveValue('Renamed provider');
+    await expect(page.getByRole('dialog').locator('button[type="submit"]')).toBeEnabled();
+    await page.getByRole('dialog').locator('button[type="submit"]').click();
+    await expect.poll(() => page.evaluate(() => (window as any).firestoreHarness.writes.length)).toBe(2);
+    const writes = await page.evaluate(() => (window as any).firestoreHarness.writes);
+    expect(writes).toHaveLength(2);
+    expect(writes[0]).toMatchObject({ kind: 'update', path: 'users/alice/debts/provider', value: { name: 'Renamed provider' } });
+    expect(writes[0].value).not.toHaveProperty('balance');
+});
+
+test('generic debt payment routes a BNPL installment to its stable command', async ({ page }) => {
+    await openHarness(page, 'expense'); await switchUser(page, 'alice');
+    const plan = { id: 'plan', debtId: 'provider', userId: 'alice', merchant: 'Synthetic purchase', totalAmount: 100, remainingBalance: 100,
+        status: 'active', frequency: 'monthly', startDate: '2026-09-01', installments: [{ id: 'installment', amount: 100, dueDate: '2026-09-01', status: 'pending' }] };
+    await load(page, 'alice', { debts: [{ id: 'provider', type: 'bnpl', name: 'Synthetic provider', balance: 100, rate: 0, minPayment: 100 }], bnpl_plans: [plan] });
+    await page.evaluate(plan => (window as any).firestoreHarness.seed('users/alice/debts/provider/bnpl_plans/plan', plan), plan);
+    await page.getByRole('button', { name: 'Debt', exact: true }).click();
+    await page.getByRole('button', { name: /Synthetic provider/ }).click();
+    await page.getByLabel('BNPL installment').selectOption('plan/installment');
+    await page.getByRole('dialog').locator('button[type="submit"]').click();
+    await expect.poll(() => page.evaluate(() => (window as any).firestoreHarness.writes.length)).toBeGreaterThan(0);
+    const writes = await page.evaluate(() => (window as any).firestoreHarness.writes);
+    expect(writes[0].path).toMatch(/\/transactions\/bnpl_/);
+    expect(writes[0].value).toMatchObject({ amount: 100, linkedDebtId: 'provider', linkedPlanId: 'plan', linkedInstallmentId: 'installment' });
+});
+
+test('a refunded plan payment cannot be deleted before undoing its refund', async ({ page }) => {
+    await openHarness(page, 'refund-protection'); await switchUser(page, 'alice');
+    await load(page, 'alice', { transactions: [{ id: 'payment', type: 'expense', amount: 100, date: '2026-09-01', description: 'Original payment', category: 'Debt', linkedDebtId: 'provider', linkedPlanId: 'plan', linkedInstallmentId: 'first' }] });
+    await page.evaluate(() => (window as any).firestoreHarness.seed('users/alice/debts/provider/bnpl_plans/plan', { status: 'refunded' }));
+    await page.getByRole('button', { name: 'Delete refunded payment' }).click();
+    await expect(page.getByTestId('write-result')).toHaveText('false');
+    expect(await page.evaluate(() => (window as any).firestoreHarness.writes)).toEqual([]);
+});
+
+test('switching UID clears all finance state before delayed snapshots; stale callbacks cannot migrate A data into B', async ({ page }) => {
+    await openHarness(page);
+    await switchUser(page, 'alice');
+    await load(page, 'alice', {
+        accounts: [{ id: 'alice-account', name: 'Alice private', type: 'checking', balance: 100 }],
+        goals: [{ id: 'fund', name: 'Emergency', targetAmount: 500, savedAmount: 0 }],
+        sinkingFunds: [{ id: 'fund', name: 'Emergency', targetAmount: 500, savedAmount: 25 }],
+        'settings/preferences': [{ budgetActive: true, budgetStrategy: 'zero-based', onboardingCompleted: true }],
+        bnpl_plans: [{ id: 'alice-plan', debtId: 'provider', status: 'active', installments: [], remainingBalance: 100 }]
+    });
+    await expect.poll(async () => (await state(page)).loading).toBe(false);
+    await switchUser(page, 'bob');
+    const pending = await state(page);
+    expect(pending.loading).toBe(true);
+    for (const key of ['accounts', 'goals', 'debts', 'budgets', 'transactions', 'subscriptions', 'incomeSources', 'sinkingFunds', 'loanAllocations', 'monthlyClosures', 'plans', 'recurring']) expect(pending[key]).toEqual([]);
+    expect(pending.budgetActive).toBe(false);
+    expect(pending.budgetStrategy).toBe('');
+    expect(pending.onboardingCompleted).toBe(false);
+    await deliver(page, 'alice', 'accounts', [{ id: 'stale', name: 'Alice late', balance: 999 }], true);
+    await load(page, 'bob', {}, ['bnpl_plans']);
+    expect((await state(page)).loading).toBe(true);
+    expect((await state(page)).accounts).toEqual([]);
+    await deliver(page, 'bob', 'bnpl_plans');
+    await expect.poll(async () => (await state(page)).loading).toBe(false);
+    expect(await page.evaluate(() => (window as any).firestoreHarness.writes.filter((w: any) => w.path.startsWith('users/bob/')))).toEqual([]);
+    await switchUser(page, null);
+    expect((await state(page)).accounts).toEqual([]);
+    expect((await state(page)).plans).toEqual([]);
+});
+
+test('read failure does not unlock migrations with incomplete state', async ({ page }) => {
+    await openHarness(page);
+    await switchUser(page, 'alice');
+    await load(page, 'alice', {}, ['goals']);
+    await deliver(page, 'alice', 'sinkingFunds', [{ id: 'fund', name: 'Emergency', targetAmount: 500, savedAmount: 25 }]);
+    await page.evaluate(() => (window as any).firestoreHarness.fail('alice', 'goals'));
+    expect((await state(page)).loading).toBe(true);
+    expect((await state(page)).syncError).toBeTruthy();
+    expect(await page.evaluate(() => (window as any).firestoreHarness.writes)).toEqual([]);
+});
+
+for (const sample of [
+    { type: 'checking', balance: -100, display: '-$100' }, { type: 'checking', balance: -100.25, display: '-$100.25' },
+    { type: 'savings', balance: -20.75, display: '-$20.75' }, { type: 'savings', balance: 125.50, display: '$125.5' },
+    { type: 'credit_card', balance: -200.25, display: undefined }
+]) {
+    test(`renaming ${sample.type} preserves balance ${sample.balance}`, async ({ page }) => {
+        await openHarness(page, 'account');
+        await switchUser(page, 'alice');
+        await load(page, 'alice', { accounts: [{ id: 'account', name: 'Original', ...sample }] });
+        await page.getByPlaceholder('e.g. Chase Sapphire, Klarna').fill('Renamed');
+        await page.getByRole('button', { name: 'Update Account' }).click();
+        await expect.poll(() => page.evaluate(() => (window as any).firestoreHarness.record('users/alice/accounts/account')?.name)).toBe('Renamed');
+        expect(await page.evaluate(() => (window as any).firestoreHarness.record('users/alice/accounts/account').balance)).toBe(sample.balance);
+        if (sample.display) await expect(page.getByText(sample.display, { exact: true })).toBeVisible();
+    });
+}
+
+test('legacy migration is unavailable and cannot clear original plans', async ({ page }) => {
+    await openHarness(page, 'legacy');
+    await switchUser(page, 'alice');
+    await load(page, 'alice', { debts: [{ id: 'legacy', type: 'bnpl', name: 'Legacy provider', balance: 100, rate: 0, minPayment: 0,
+        bnplPlans: [{ id: 'plan', merchant: 'Legacy purchase', totalAmount: 100, remainingBalance: 100, status: 'active', installments: [] }] }] });
+    const optimize = page.getByTitle('Optimize Data Structure (Migration)');
+    if (await optimize.count()) await optimize.click();
+    expect(await page.evaluate(() => (window as any).firestoreHarness.writes)).toEqual([]);
+    await expect(page.getByText('Legacy migration is paused. Your original plans are kept.')).toBeVisible();
+    await expect(page.getByRole('button', { name: /Optimize|Migrate/i })).toHaveCount(0);
+    expect(await page.evaluate(() => (window as any).firestoreHarness.writes)).toEqual([]);
+});
+
+test('cached finances remain readable but automatic migration waits for all server reads', async ({ page }) => {
+    await openHarness(page);
+    await switchUser(page, 'alice');
+    for (const name of collections) {
+        const data = name === 'sinkingFunds' ? [{ id: 'fund', name: 'Emergency', targetAmount: 500, savedAmount: 25 }] : [];
+        await page.evaluate(args => (window as any).firestoreHarness.deliver(...args), ['alice', name, data, false, true]);
+    }
+    await expect.poll(async () => (await state(page)).loading).toBe(false);
+    expect((await state(page)).sinkingFunds).toHaveLength(1);
+    expect(await page.evaluate(() => (window as any).firestoreHarness.writes)).toEqual([]);
+    await load(page, 'alice', { sinkingFunds: [{ id: 'fund', name: 'Emergency', targetAmount: 500, savedAmount: 25 }] });
+    await expect.poll(() => page.evaluate(() => (window as any).firestoreHarness.record('users/alice/goals/fund')?.savedAmount)).toBe(25);
+});
+
+test('repair cards retain inspection and cannot invoke Apply', async ({ page }) => {
+    await page.route('**/node_modules/.vite/deps/firebase_functions.js*', route => route.fulfill({ contentType: 'application/javascript', body: `
+        window.maintenanceCalls = [];
+        export const httpsCallable = (_, name) => async (request) => {
+            window.maintenanceCalls.push({ name, request });
+            return { data: name === 'reconcileLoanAllocations'
+                ? { applied: false, totalUnderstated: 100, alreadyRepairedCount: 0, debts: [{ debtId: 'loan', name: 'Loan sample', currentBalance: 500, understatedBy: 100, transactionCount: 1 }] }
+                : { applied: false, pairs: [{ accountId: 'mirror', debtId: 'card', name: 'Mirror sample', debtBalance: 500, accountBalance: 500, drift: 0, transactionIds: [] }], orphanedDebtIds: [], totalTransactions: 0, hasDrift: false, accountsRetired: 0, alreadyRetiredCount: 0 } };
+        };` }));
+    await openHarness(page, 'maintenance');
+    await expect(page.getByText('Loan sample')).toBeVisible();
+    await expect(page.getByText('Mirror sample')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Loan repair paused' })).toBeDisabled();
+    await expect(page.getByRole('button', { name: 'Mirror repair paused' })).toBeDisabled();
+    expect(await page.evaluate(() => (window as any).maintenanceCalls.some((call: any) => call.request.apply !== false))).toBe(false);
+});
+
+
+test('concurrent reschedules preserve both current installment dates', async ({ page }) => {
+    await openHarness(page, 'bnpl-reschedule'); await switchUser(page, 'alice'); await load(page, 'alice');
+    await page.evaluate(() => (window as any).firestoreHarness.seed('users/alice/debts/provider/bnpl_plans/plan', {
+        status: 'active', installments: [{ id: 'one', amount: 100, dueDate: '2026-09-01', status: 'pending' }, { id: 'two', amount: 100, dueDate: '2026-09-15', status: 'pending' }]
+    }));
+    await page.getByRole('button', { name: 'Move both dates', exact: true }).click();
+    await expect(page.getByTestId('write-result')).toHaveText('done');
+    const plan = await page.evaluate(() => (window as any).firestoreHarness.record('users/alice/debts/provider/bnpl_plans/plan'));
+    expect(plan.installments.map((row: any) => row.dueDate)).toEqual(['2026-10-01', '2026-11-01']);
+    expect(plan.installments.map((row: any) => row.originalDueDate)).toEqual(['2026-09-01', '2026-09-15']);
+});
+
+test('rescheduling rejects calendar dates that do not exist before writing', async ({ page }) => {
+    await openHarness(page, 'bnpl-reschedule'); await switchUser(page, 'alice'); await load(page, 'alice');
+    await page.evaluate(() => (window as any).firestoreHarness.seed('users/alice/debts/provider/bnpl_plans/plan', {
+        status: 'active', installments: [{ id: 'one', amount: 100, dueDate: '2026-09-01', status: 'pending' }]
+    }));
+    await page.getByRole('button', { name: 'Move to invalid date', exact: true }).click();
+    await expect(page.getByTestId('write-result')).toHaveText('invalid done');
+    expect(await page.evaluate(() => (window as any).firestoreHarness.writes)).toHaveLength(0);
+});
+
+test('refused reschedule retains the chosen date and dialog for retry', async ({ page }) => {
+    await openHarness(page, 'legacy'); await switchUser(page, 'alice');
+    await load(page, 'alice', { debts: [{ id: 'provider', type: 'bnpl', name: 'Synthetic provider', balance: 100, rate: 0, minPayment: 100 }] });
+    await expect(page.getByText('Synthetic provider', { exact: true })).toBeVisible();
+    await page.evaluate(() => {
+        const harness = (window as any).firestoreHarness;
+        const plan = { id: 'plan', merchant: 'Synthetic purchase', totalAmount: 100, remainingBalance: 100, status: 'active', frequency: 'monthly', startDate: '2026-09-01', installments: [{ id: 'one', amount: 100, dueDate: '2026-09-01', status: 'pending' }] };
+        harness.seed('users/alice/debts/provider/bnpl_plans/plan', plan);
+        harness.deliver('alice', 'debts/provider/bnpl_plans', [plan]);
+    });
+    await page.getByText('Synthetic purchase', { exact: true }).click();
+    await page.getByTitle('Installment options', { exact: true }).click();
+    await page.getByRole('button', { name: 'Reschedule', exact: true }).click();
+    await page.locator('input[type=date]').fill('2026-10-01');
+    await page.evaluate(() => (window as any).firestoreHarness.holdWrites());
+    await page.getByRole('button', { name: 'Move Date', exact: true }).click();
+    await expect.poll(() => page.evaluate(() => (window as any).firestoreHarness.writes.length)).toBe(1);
+    await page.evaluate(() => (window as any).firestoreHarness.settleWrites(false));
+    await expect(page.getByRole('heading', { name: 'Reschedule Installment' })).toBeVisible();
+    await expect(page.locator('input[type=date]')).toHaveValue('2026-10-01');
+    await page.getByRole('button', { name: 'Move Date', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'Reschedule Installment' })).toHaveCount(0);
+    expect(await page.evaluate(() => (window as any).firestoreHarness.record('users/alice/debts/provider/bnpl_plans/plan').installments[0].dueDate)).toBe('2026-10-01');
+});
+
+test('refund protection reads the stored payment when its client snapshot is delayed', async ({ page }) => {
+    await openHarness(page, 'refund-protection'); await switchUser(page, 'alice'); await load(page, 'alice');
+    await page.evaluate(() => {
+        const harness = (window as any).firestoreHarness;
+        harness.seed('users/alice/transactions/payment', { id: 'payment', type: 'expense', amount: 100, date: '2026-09-01', description: 'Original payment', category: 'Debt', linkedDebtId: 'provider', linkedPlanId: 'plan', linkedInstallmentId: 'first' });
+        harness.seed('users/alice/debts/provider/bnpl_plans/plan', { status: 'refunded' });
+    });
+    await page.getByRole('button', { name: 'Delete refunded payment' }).click();
+    await expect(page.getByTestId('write-result')).toHaveText('false');
+    expect(await page.evaluate(() => (window as any).firestoreHarness.writes)).toEqual([]);
+});
+
+test('plan history keeps cancellation distinct from payment and can undo a zero-money refund', async ({ page }) => {
+    await openHarness(page, 'legacy'); await switchUser(page, 'alice');
+    await load(page, 'alice', { debts: [{ id: 'provider', type: 'bnpl', name: 'Synthetic provider', balance: 0, rate: 0, minPayment: 0 }] });
+    await expect(page.getByText('Synthetic provider', { exact: true })).toBeVisible();
+    await page.evaluate(() => {
+        const harness = (window as any).firestoreHarness;
+        const plan = { id: 'plan', merchant: 'Cancelled purchase', totalAmount: 100, remainingBalance: 0, refundRemainingBalance: 100, status: 'refunded', refundTransactionId: 'refund', refundPendingInstallmentIds: ['one'], installments: [{ id: 'one', amount: 100, dueDate: '2026-09-01', status: 'cancelled' }] };
+        harness.seed('users/alice/debts/provider/bnpl_plans/plan', plan);
+        harness.seed('users/alice/transactions/refund', { id: 'refund', type: 'transfer', amount: 0, date: '2026-09-01', isPlanRefund: true, linkedDebtId: 'provider', linkedPlanId: 'plan' });
+        harness.deliver('alice', 'debts/provider/bnpl_plans', [plan]);
+    });
+    await page.getByRole('button', { name: 'Plan history (1)', exact: true }).click();
+    await expect(page.getByText('Refunded', { exact: true })).toBeVisible();
+    await expect(page.getByText('Cancelled', { exact: true })).toBeVisible();
+    await expect(page.getByText('Paid', { exact: true })).toHaveCount(0);
+    await page.getByRole('button', { name: 'Undo refund', exact: true }).click();
+    await expect.poll(() => page.evaluate(() => (window as any).firestoreHarness.record('users/alice/debts/provider/bnpl_plans/plan').remainingBalance)).toBe(100);
+    expect(await page.evaluate(() => (window as any).firestoreHarness.record('users/alice/transactions/refund'))).toBeUndefined();
+});
+
+test('account summary names a card credit explicitly', async ({ page }) => {
+    await openHarness(page, 'account-list'); await switchUser(page, 'alice');
+    await load(page, 'alice', { debts: [{ id: 'card', type: 'credit_card', name: 'Credit card', balance: -50, rate: 0, minPayment: 100 }] });
+    await expect(page.getByText('$50 credit', { exact: true })).toBeVisible();
+});
+
+test('a zero-APR edited schedule does not call extra scheduled cost interest', async ({ page }) => {
+    await openHarness(page, 'legacy'); await switchUser(page, 'alice');
+    await load(page, 'alice', { debts: [{ id: 'provider', type: 'bnpl', name: 'Synthetic provider', balance: 130, rate: 0, minPayment: 130 }] });
+    await expect(page.getByText('Synthetic provider', { exact: true })).toBeVisible();
+    await page.evaluate(() => (window as any).firestoreHarness.deliver('alice', 'debts/provider/bnpl_plans', [{
+        id: 'plan', merchant: 'Edited purchase', totalAmount: 230, principalAmount: 200, apr: 0, remainingBalance: 130, status: 'active',
+        installments: [{ id: 'one', amount: 100, dueDate: '2026-09-01', status: 'paid' }, { id: 'two', amount: 130, dueDate: '2026-09-15', status: 'pending' }]
+    }]));
+    await expect(page.getByText('+$30.00 above purchase price', { exact: true })).toBeVisible();
+    await expect(page.getByText('+$30.00 interest', { exact: true })).toHaveCount(0);
+});
+
+test('available cash is not reserved again for a paid debt and empty budgets stay empty', async ({ page }) => {
+    await page.route('**/node_modules/.vite/deps/firebase_functions.js*', route => route.fulfill({ contentType: 'application/javascript', body: 'export const httpsCallable = () => async () => ({ data: {} });' }));
+    await openHarness(page, 'available'); await switchUser(page, 'alice');
+    const date = new Date().toLocaleDateString('en-CA');
+    await load(page, 'alice', {
+        accounts: [{ id: 'cash', name: 'Cash', type: 'checking', balance: 1000.25 }],
+        debts: [{ id: 'loan', name: 'Paid monthly loan', type: 'loan', balance: 350, minPayment: 150, rate: 0 }],
+        transactions: [{ id: 'payment', description: 'Loan payment', linkedDebtId: 'loan', amount: 175, category: 'Debt', type: 'expense', date }]
+    });
+    expect((await state(page)).safeToSpend).toBe(1000.25);
+    await expect(page.getByTestId('available-widget').getByText('$1,000.25', { exact: true }).first()).toBeVisible();
+    await expect(page.getByText('No budget set', { exact: true })).toBeVisible();
+});
+
+
+for (const action of ['Cancel', 'Pause']) test(`subscription ${action.toLowerCase()} keeps its in-app confirmation after a refused write`, async ({ page }) => {
+    await openHarness(page, 'subscriptions'); await switchUser(page, 'alice');
+    await load(page, 'alice', { subscriptions: [{ id: 'stream', name: 'Streamly', cost: 50, category: 'Entertainment', frequency: 'Monthly', renewalDate: '2026-09-22', usage: 'Medium' }] });
+    await page.getByRole('button', { name: action, exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: `${action} subscription?` });
+    await page.evaluate(() => (window as any).firestoreHarness.holdWrites());
+    await dialog.getByRole('button', { name: `${action} subscription`, exact: true }).click();
+    await expect(dialog.getByRole('button', { name: 'Waiting for confirmation…' })).toBeDisabled();
+    await expect.poll(() => page.evaluate(() => (window as any).firestoreHarness.writes.filter((w: any) => w.path === 'users/alice/subscriptions/stream').length)).toBe(1);
+    await page.evaluate(() => (window as any).firestoreHarness.settleWrites(false));
+    await expect(dialog.getByRole('button', { name: `${action} subscription`, exact: true })).toBeEnabled();
+    expect((await state(page)).subscriptions[0].endDate).toBeUndefined();
+    await expect(page.locator('div.text-4xl').first()).toHaveText('$50.00');
+    await expect(page.getByText(/cancelled — no longer counted/)).toHaveCount(0);
+});
+
+
+test('budget income refusal keeps the wizard and amount editable', async ({ page }) => {
+    await page.route('**/node_modules/.vite/deps/firebase_functions.js*', route => route.fulfill({ contentType: 'application/javascript', body: 'export const httpsCallable = () => async () => ({ data: {} });' }));
+    await openHarness(page, 'budget'); await switchUser(page, 'alice'); await load(page, 'alice');
+    await page.getByRole('heading', { name: 'The Envelope System' }).click();
+    await page.getByPlaceholder('Enter amount').fill('2000');
+    await page.evaluate(() => (window as any).firestoreHarness.holdWrites());
+    await page.getByRole('button', { name: /Continue to Expenses/ }).click();
+    await expect(page.getByRole('button', { name: /Continue to Expenses/ })).toBeDisabled();
+    await page.evaluate(() => (window as any).firestoreHarness.settleWrites(false));
+    await expect(page.getByRole('button', { name: /Continue to Expenses/ })).toBeEnabled();
+    await expect(page.getByPlaceholder('Enter amount')).toHaveValue('2000');
+    await expect(page.getByText('Step 2 of 4')).toBeVisible();
+});
+
+test('expense budget choices use current transaction spending and monthly category overrides', async ({ page }) => {
+    await openHarness(page, 'expense'); await switchUser(page, 'alice');
+    const month = new Date().toLocaleDateString('en-CA').slice(0, 7);
+    await load(page, 'alice', { budgets: [
+        { id: 'global', category: 'Food', limit: 500, spent: 0 },
+        { id: 'food', category: 'food', month, limit: 100, spent: 0 }
+    ], transactions: [{ id: 'expense', type: 'expense', category: 'Food', amount: 40, date: `${month}-01`, description: 'Food' }] });
+    await expect(page.getByText('$60 left', { exact: true })).toBeVisible();
+    await expect(page.getByText('$500 left', { exact: true })).toHaveCount(0);
+});
+
+
+test('concurrent case and spacing variants share a new budget document', async ({ page }) => {
+    await openHarness(page, 'save'); await switchUser(page, 'alice'); await load(page, 'alice');
+    await page.getByRole('button', { name: 'Save normalized budgets concurrently' }).click();
+    await expect(page.getByTestId('write-result')).toHaveText('[true,true]');
+    const paths = await page.evaluate(() => (window as any).firestoreHarness.writes.map((w: any) => w.path));
+    expect(paths).toEqual(['users/alice/budgets/food%2Fdining 10%25_2026-09', 'users/alice/budgets/food%2Fdining 10%25_2026-09']);
+});
+
+test('case variant saves keep an existing physical budget ID', async ({ page }) => {
+    await openHarness(page, 'save'); await switchUser(page, 'alice');
+    await load(page, 'alice', { budgets: [{ id: 'legacy-physical', category: 'FOOD/DINING 10%', month: '2026-09', limit: 100, spent: 0 }] });
+    await page.getByRole('button', { name: 'Save normalized budgets concurrently' }).click();
+    await expect(page.getByTestId('write-result')).toHaveText('[true,true]');
+    const paths = await page.evaluate(() => (window as any).firestoreHarness.writes.map((w: any) => w.path));
+    expect(paths).toEqual(['users/alice/budgets/legacy-physical', 'users/alice/budgets/legacy-physical']);
+});
+
+
+test('renaming onto an existing normalized monthly category is refused', async ({ page }) => {
+    await openHarness(page, 'save'); await switchUser(page, 'alice');
+    await load(page, 'alice', { budgets: [
+        { id: 'food', category: 'Food', month: '2026-09', limit: 100, spent: 0 },
+        { id: 'rent', category: 'Rent', month: '2026-09', limit: 500, spent: 0 }
+    ] });
+    await page.getByRole('button', { name: 'Rename to existing category' }).click();
+    await expect(page.getByTestId('write-result')).toHaveText('false');
+    expect(await page.evaluate(() => (window as any).firestoreHarness.writes)).toEqual([]);
+});
+
+
+for (const mode of ['planning', 'goals', 'fund-editor']) test(`${mode} separates deadline requirement from chosen monthly plan`, async ({ page }) => {
+    await openHarness(page, mode); await switchUser(page, 'alice');
+    const deadline = await page.evaluate(() => { const now = new Date(); return new Date(now.getFullYear(), now.getMonth() + 6, Math.min(now.getDate(), 28)).toLocaleDateString('en-CA'); });
+    await load(page, 'alice', { goals: [{ id: 'goal', name: 'Deadline goal', targetAmount: 600, savedAmount: 0, monthlyContribution: 0, deadline, type: 'short-term' }] });
+    await expect(page.getByText('Chosen monthly plan: $0.00/mo', { exact: true })).toBeVisible();
+    await expect(page.getByText(/Needed by deadline: \$[0-9.]+\/mo/)).toBeVisible();
+    await expect(page.getByText('No monthly plan; no completion estimate.', { exact: true })).toBeVisible();
+    await expect(page.getByText('No sinking funds yet. Create one to save for irregular expenses!', { exact: true })).toHaveCount(0);
+});
+
+
+test('goal balance badge shows funded progress rather than promised monthly growth', async ({ page }) => {
+    await openHarness(page, 'goals'); await switchUser(page, 'alice');
+    await load(page, 'alice', { goals: [{ id: 'goal', name: 'Planned only', targetAmount: 600, savedAmount: 0, monthlyContribution: 80, type: 'short-term' }] });
+    await expect(page.getByText('0% funded', { exact: true })).toBeVisible();
+    await expect(page.getByText('+8000.0% /mo', { exact: true })).toHaveCount(0);
+});
+
+
+test('subscription creation keeps its draft and identity when a save is refused', async ({ page }) => {
+    await openHarness(page, 'subscriptions'); await switchUser(page, 'alice'); await load(page, 'alice');
+    await page.getByRole('button', { name: 'New Subscription' }).first().click();
+    await page.getByPlaceholder('e.g. Netflix, Spotify').fill('Retry subscription');
+    await page.getByPlaceholder('0.00').first().fill('10');
+    await page.evaluate(() => (window as any).firestoreHarness.holdWrites());
+    await page.getByRole('button', { name: 'Add Subscription', exact: true }).click();
+    await expect.poll(() => page.evaluate(() => (window as any).firestoreHarness.writes.filter((w: any) => w.path.includes('/subscriptions/')).length)).toBe(1);
+    await expect(page.getByRole('button', { name: 'Add Subscription', exact: true })).toBeDisabled();
+    await page.evaluate(() => (window as any).firestoreHarness.settleWrites(false));
+    await expect(page.getByPlaceholder('e.g. Netflix, Spotify')).toHaveValue('Retry subscription');
+    await page.getByRole('button', { name: 'Add Subscription', exact: true }).click();
+    await expect(page.getByPlaceholder('e.g. Netflix, Spotify')).toHaveCount(0);
+    const writes = await page.evaluate(() => (window as any).firestoreHarness.writes.filter((w: any) => w.path.includes('/subscriptions/')));
+    expect(writes).toHaveLength(2); expect(writes[1].path).toBe(writes[0].path);
+    expect(writes[1].value.startDate).toBe(writes[1].value.renewalDate);
+});
+
+
+test('global budget import waits for confirmation and retains selection on refusal', async ({ page }) => {
+    await openHarness(page, 'budget'); await switchUser(page, 'alice');
+    await load(page, 'alice', { budgets: [{ id: 'global', category: 'Legacy food', limit: 50, spent: 0, type: 'need' }], 'settings/preferences': [{ budgetActive: true, budgetStrategy: 'envelope' }] });
+    await page.getByRole('button', { name: 'download Import', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: 'Import Categories' });
+    await page.evaluate(() => (window as any).firestoreHarness.holdWrites());
+    await dialog.getByRole('button', { name: /Import 1 Categories/ }).click();
+    await expect(dialog).toBeVisible();
+    await expect.poll(() => page.evaluate(() => (window as any).firestoreHarness.writes.filter((w: any) => w.path.includes('/budgets/')).length)).toBe(1);
+    await page.evaluate(() => (window as any).firestoreHarness.settleWrites(false));
+    await expect(dialog.getByRole('button', { name: /Import 1 Categories/ })).toBeEnabled();
+    await expect(page.getByText(/Imported 1 global categories/)).toHaveCount(0);
+    await dialog.getByRole('button', { name: /Import 1 Categories/ }).click();
+    await expect(dialog).toHaveCount(0);
+});
+
+
+test('subscription readers agree on a renamed partial bill and independent same-name bill', async ({ page }) => {
+    await openHarness(page, 'subscription-status'); await switchUser(page, 'alice');
+    const today = new Date().toLocaleDateString('en-CA');
+    const sub = { id: 'one', name: 'Renamed', cost: 20, category: 'Entertainment', usage: 'Medium', renewalDate: today, startDate: today, frequency: 'Monthly' };
+    const transactions = [{ id: 'partial', description: 'Old name', category: 'Entertainment', type: 'expense', amount: 8, date: today, linkedSubscriptionId: 'one', linkedSubscriptionDate: today }];
+    await load(page, 'alice', { subscriptions: [sub, { ...sub, id: 'two' }], transactions });
+    const read = async () => JSON.parse(await page.getByTestId('subscription-status').innerText());
+    let result = await read();
+    expect(result.stats).toMatchObject({ totalExpected: 40, totalPaid: 8, remaining: 32 });
+    expect(result.cash).toBe(-32);
+    expect(result.events.filter((e: any) => e.eventType === 'subscription').map((e: any) => [e.amount, e.isPaid])).toEqual([[12, false], [20, false]]);
+    expect(result.upcoming.filter((e: any) => e.projectedDate === today).map((e: any) => e.cost)).toEqual([12, 20]);
+    await deliver(page, 'alice', 'transactions', [...transactions, { ...transactions[0], id: 'remainder', amount: 12 }]);
+    result = await read();
+    expect(result.stats).toMatchObject({ totalPaid: 20, remaining: 20 });
+    expect(result.cash).toBe(-20);
+    expect(result.upcoming.filter((e: any) => e.projectedDate === today).map((e: any) => e.cost)).toEqual([20]);
+});
+
+test('subscription expense saves the selected stable identity without moving the schedule', async ({ page }) => {
+    await openHarness(page, 'subscription-expense'); await switchUser(page, 'alice');
+    const today = new Date().toLocaleDateString('en-CA');
+    await load(page, 'alice', { subscriptions: [{ id: 'stream', name: 'Streamly', cost: 20, category: 'Entertainment', usage: 'Medium', renewalDate: today, startDate: today, frequency: 'Monthly' }] });
+    await page.getByRole('button', { name: /Streamly/ }).click();
+    await page.getByPlaceholder('0.00').first().fill('8');
+    await page.getByLabel('Bill occurrence').selectOption(today);
+    await page.getByRole('button', { name: 'Add Expense', exact: true }).click();
+    await expect.poll(() => page.evaluate(() => (window as any).firestoreHarness.writes.filter((w: any) => w.path.includes('/transactions/')).length)).toBe(1);
+    const writes = await page.evaluate(() => (window as any).firestoreHarness.writes);
+    expect(writes.find((w: any) => w.path.includes('/transactions/')).value).toMatchObject({ linkedSubscriptionId: 'stream', linkedSubscriptionDate: today, amount: 8 });
+    expect(writes.filter((w: any) => w.path.includes('/subscriptions/'))).toHaveLength(0);
+});
+
+
+test('copy last month waits and does not claim success after refusal', async ({ page }) => {
+    await openHarness(page, 'budget'); await switchUser(page, 'alice');
+    const today = new Date();
+    const previous = new Date(today.getFullYear(), today.getMonth() - 1, 1).toLocaleDateString('en-CA').slice(0, 7);
+    await load(page, 'alice', { budgets: [{ id: 'previous', category: 'Food', month: previous, limit: 50, spent: 40, type: 'need' }], 'settings/preferences': [{ budgetActive: true, budgetStrategy: 'envelope' }] });
+    await page.evaluate(() => (window as any).firestoreHarness.holdWrites());
+    const copy = page.getByRole('button', { name: /Copy Last Month/ });
+    await copy.click();
+    await expect(copy).toBeDisabled();
+    await expect.poll(() => page.evaluate(() => (window as any).firestoreHarness.writes.filter((w: any) => w.path.includes('/budgets/')).length)).toBe(1);
+    await page.evaluate(() => (window as any).firestoreHarness.settleWrites(false));
+    await expect(copy).toBeEnabled();
+    await expect(page.getByText(/Copied 1 categories/)).toHaveCount(0);
+    await copy.click();
+    await expect(page.getByText('Copied 1 categories from last month!', { exact: true })).toBeVisible();
+    const writes = await page.evaluate(() => (window as any).firestoreHarness.writes.filter((w: any) => w.path.includes('/budgets/')));
+    expect(writes).toHaveLength(2); expect(writes[1].path).toBe(writes[0].path);
+    expect(writes[1].value).toMatchObject({ limit: 50, spent: 0 });
+});
+
+
+test('repeated recurring confirmation records one remaining payment identity', async ({ page }) => {
+    await openHarness(page, 'recurring-retry'); await switchUser(page, 'alice');
+    const past = new Date(); past.setDate(past.getDate() - 1);
+    const date = past.toLocaleDateString('en-CA');
+    await load(page, 'alice', { subscriptions: [{ id: 'stream', name: 'Renamed', cost: 20, category: 'Entertainment', usage: 'Medium', renewalDate: date, startDate: date, frequency: 'Monthly', autoPayEnabled: true }],
+        transactions: [{ id: 'partial', description: 'Old name', category: 'Entertainment', type: 'expense', amount: 8, date, linkedSubscriptionId: 'stream', linkedSubscriptionDate: date }] });
+    await expect.poll(async () => (await state(page)).recurring.length).toBe(1);
+    expect((await state(page)).recurring[0].remaining).toBe(12);
+    await page.getByRole('button', { name: 'Confirm recurring twice' }).click();
+    await expect.poll(async () => (await state(page)).recurring.length).toBe(0);
+    const writes = await page.evaluate(() => (window as any).firestoreHarness.writes.filter((w: any) => w.path.includes('/transactions/')));
+    expect(new Set(writes.map((w: any) => w.path)).size).toBe(1);
+    expect(writes[0].value).toMatchObject({ amount: 12, linkedSubscriptionId: 'stream', linkedSubscriptionDate: date });
+});
+
+
+test('Dashboard shows both same-name remainders after three other upcoming bills', async ({ page }) => {
+    await openHarness(page, 'dashboard'); await switchUser(page, 'alice');
+    const today = new Date().toLocaleDateString('en-CA');
+    const sub = { name: 'QA Renamed', cost: 20, category: 'Service', usage: 'Medium', renewalDate: today, startDate: today, frequency: 'Yearly' };
+    await load(page, 'alice', { subscriptions: [...['a', 'b', 'c'].map(id => ({ ...sub, id, name: `Earlier ${id}` })), { ...sub, id: 'one' }, { ...sub, id: 'two' }],
+        transactions: [{ id: 'partial-one', description: 'Old', category: 'Service', type: 'expense', amount: 8, date: today, linkedSubscriptionId: 'one', linkedSubscriptionDate: today },
+            { id: 'partial-two', description: 'QA Renamed', category: 'Service', type: 'expense', amount: 12, date: today, linkedSubscriptionId: 'two', linkedSubscriptionDate: today }] });
+    const upcoming = page.getByRole('heading', { name: 'Upcoming Bills', exact: true }).locator('../..');
+    await expect(upcoming.getByText('QA Renamed', { exact: true })).toHaveCount(2);
+    await expect(upcoming.getByText('$12', { exact: true })).toBeVisible();
+    await expect(upcoming.getByText('$8', { exact: true })).toBeVisible();
+});
+
+test('same-name subscription picker shows each remainder and prefills its unpaid amount', async ({ page }) => {
+    await openHarness(page, 'subscription-expense'); await switchUser(page, 'alice');
+    const today = new Date().toLocaleDateString('en-CA');
+    const sub = { name: 'QA Renamed', cost: 20, category: 'Service', usage: 'Medium', renewalDate: today, startDate: today, frequency: 'Monthly' };
+    await load(page, 'alice', { subscriptions: [{ ...sub, id: 'one' }, { ...sub, id: 'two' }], transactions: [{ id: 'partial', description: 'Old', category: 'Service', type: 'expense', amount: 8, date: today, linkedSubscriptionId: 'one', linkedSubscriptionDate: today }] });
+    const partial = page.getByRole('button', { name: /QA Renamed.*12.00 remaining/ });
+    await expect(partial).toBeVisible();
+    await expect(page.getByRole('button', { name: /QA Renamed.*20.00 remaining/ })).toBeVisible();
+    await partial.click();
+    await expect(page.getByPlaceholder('0.00').first()).toHaveValue('12');
+});

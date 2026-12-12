@@ -1,0 +1,61 @@
+{
+    "_comment": [
+        "BL-O64: three composite indexes on `transactions` and `goals` were removed here.",
+        "Composite indexes are only consulted for orderBy, or a range-plus-equality",
+        "combination. `orderBy` is never called anywhere in src/ — the only occurrence is",
+        "a commented-out line in SnapshotsManager — and every list is sorted client-side.",
+        "So Firestore was maintaining three indexes on every write to those collections,",
+        "adding write latency and storage, for queries that do not exist.",
+        "",
+        "The bnpl_plans collection-group index below is the (userId, status) pair the",
+        "dashboard used to query. Since 2026-09-14 FinanceContext and DataExportCard",
+        "query collectionGroup('bnpl_plans') on userId ALONE. Collection-group scope gets",
+        "NO automatic single-field index, so that query needs the fieldOverride below;",
+        "without it production fails the listener and the app shows 'Could not load your",
+        "finances' (BL-O138). The emulator does not enforce indexes, so only",
+        "src/utils/__tests__/firestoreIndexes.test.ts catches its removal.",
+        "",
+        "If orderBy is ever adopted, Firestore fails the query with a console link that",
+        "creates the exact index needed — a clear, recoverable error rather than silence."
+    ],
+    "indexes": [
+        {
+            "collectionGroup": "bnpl_plans",
+            "queryScope": "COLLECTION_GROUP",
+            "fields": [
+                {
+                    "fieldPath": "userId",
+                    "order": "ASCENDING"
+                },
+                {
+                    "fieldPath": "status",
+                    "order": "ASCENDING"
+                }
+            ]
+        }
+    ],
+    "fieldOverrides": [
+        {
+            "collectionGroup": "bnpl_plans",
+            "fieldPath": "userId",
+            "indexes": [
+                {
+                    "order": "ASCENDING",
+                    "queryScope": "COLLECTION"
+                },
+                {
+                    "order": "DESCENDING",
+                    "queryScope": "COLLECTION"
+                },
+                {
+                    "arrayConfig": "CONTAINS",
+                    "queryScope": "COLLECTION"
+                },
+                {
+                    "order": "ASCENDING",
+                    "queryScope": "COLLECTION_GROUP"
+                }
+            ]
+        }
+    ]
+}

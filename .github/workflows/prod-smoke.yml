@@ -1,0 +1,62 @@
+name: Production smoke (read-only)
+
+# Opens the live site in a clean browser and logs what loads, the console, and
+# what the Google sign-in button does. Never signs in, never writes.
+# Run it by hand after every deploy (Actions -> Production smoke -> Run workflow).
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: node scripts/prod-smoke.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: prod-smoke
+          path: prod-smoke/
+
+  config:
+    # Read-only questions about production settings the app depends on.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Authenticate
+        env:
+          SA: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+        run: |
+          printf '%s' "$SA" > "$RUNNER_TEMP/sa.json"
+          echo "GOOGLE_APPLICATION_CREDENTIALS=$RUNNER_TEMP/sa.json" >> "$GITHUB_ENV"
+      - uses: google-github-actions/setup-gcloud@v2
+      - run: gcloud auth activate-service-account --key-file="$RUNNER_TEMP/sa.json" --quiet
+      - name: Index state for bnpl_plans
+        run: |
+          gcloud firestore indexes fields describe userId --collection-group=bnpl_plans --project purple-planning || true
+          gcloud firestore indexes composite list --project purple-planning || true
+      - name: App Check enforcement and app registration
+        run: |
+          token=$(gcloud auth print-access-token)
+          api=https://firebaseappcheck.googleapis.com/v1/projects/purple-planning
+          echo "## services"; curl -sS -H "Authorization: Bearer $token" -H "x-goog-user-project: purple-planning" "$api/services"; echo
+          echo "## recaptcha config"; curl -sS -H "Authorization: Bearer $token" -H "x-goog-user-project: purple-planning" \
+            "$api/apps/-/recaptchaEnterpriseConfig:batchGet?names=projects/purple-planning/apps/1:711966008620:web:f3f5dc90d35efbd7aff889/recaptchaEnterpriseConfig"; echo
+      - if: always()
+        run: rm -f "$RUNNER_TEMP/sa.json"

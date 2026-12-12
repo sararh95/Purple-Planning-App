@@ -1,0 +1,384 @@
+const assert = require('node:assert/strict');
+const { test, before, after } = require('node:test');
+const admin = require('firebase-admin');
+for (const key of ['FIRESTORE_EMULATOR_HOST', 'FIREBASE_AUTH_EMULATOR_HOST', 'FIREBASE_STORAGE_EMULATOR_HOST', 'FIREBASE_EMULATOR_HUB']) {
+    if (!/^(localhost|127\.0\.0\.1):\d+$/.test(process.env[key] || '')) throw Error(`Local ${key} required`);
+}
+if (!process.env.GCLOUD_PROJECT?.startsWith('demo-')) throw Error('Demo project required');
+admin.initializeApp({ projectId: process.env.GCLOUD_PROJECT, storageBucket: `${process.env.GCLOUD_PROJECT}.appspot.com` });
+const db = admin.firestore();
+const { onTransactionWrite } = require('../lib/triggers');
+const { onBNPLPlanWrite } = require('../lib/triggers/bnplTriggers');
+const { reconcileBudgetsForUser } = require('../lib/budgets');
+const { clearMyData } = require('../lib/account');
+const { clearFixtureUser } = require('./emulator-fixtures.cjs');
+const hub = `http://${process.env.FIREBASE_EMULATOR_HUB}`;
+async function toggle(action) {
+    const response = await fetch(`${hub}/functions/${action}BackgroundTriggers`, { method: 'PUT' });
+    assert.equal(response.ok, true, 'Own emulator hub must control deterministic event delivery');
+}
+before(() => toggle('disable'));
+after(async () => { await toggle('enable'); await admin.app().delete(); });
+
+let sequence = 0;
+
+test('Firestore deployment endpoints retain the existing live trigger region', () => {
+    assert.deepEqual(onTransactionWrite.__endpoint.region, ['us-west2']);
+    assert.deepEqual(onBNPLPlanWrite.__endpoint.region, ['us-west2']);
+});
+
+test('fixture cleanup safely ignores queued events and permits reuse of the fixture user', async () => {
+    const f = await fixture('cleanup');
+    const created = await f.write(f.row);
+    await onTransactionWrite.run(created);
+    const before = await f.tx.get();
+    await clearFixtureUser(db, f.uid);
+    const deleted = { id: `event-${++sequence}`, params: created.params, data: { before, after: await f.tx.get() } };
+    await assert.doesNotReject(onTransactionWrite.run(deleted));
+    await assert.doesNotReject(onTransactionWrite.run(created));
+    assert.equal((await f.root.collection('_paymentState').get()).size, 0);
+    assert.equal((await f.account.get()).exists, false);
+
+    await f.account.set({ type: 'checking', balance: 1000 });
+    await f.debt.set({ type: 'credit_card', balance: 500 });
+    await f.budget.set({ category: 'Debt', month: '2026-09', spent: 0, limit: 500 });
+    await onTransactionWrite.run(await f.write(f.row));
+    await onTransactionWrite.run(deleted);
+    assert.deepEqual(await f.balances(), [400, 900, 100]);
+});
+
+test('principal and total reconcile atomically through retry and correction', async () => {
+    const f = await fixture('principal');
+    const row = { ...f.row, amount: 150, principalAmount: 100 };
+    const created = await f.write(row);
+    await Promise.all([onTransactionWrite.run(created), onTransactionWrite.run(created)]);
+    assert.deepEqual(await f.balances(), [400, 850, 150]);
+    await onTransactionWrite.run(await f.write({ ...row, principalAmount: 75 }));
+    assert.deepEqual(await f.balances(), [425, 850, 150]);
+    const correction = await f.write({ ...row, amount: 200, principalAmount: 125 });
+    await onTransactionWrite.run(correction);
+    assert.deepEqual(await f.balances(), [375, 800, 200]);
+    await onTransactionWrite.run(await f.write(null));
+    await onTransactionWrite.run(correction);
+    assert.deepEqual(await f.balances(), [500, 1000, 0]);
+});
+
+test('invoice correction and deletion reconcile its paid state with the deposit', async () => {
+    const f = await fixture('invoice');
+    const source = f.root.collection('incomeSources').doc('gig');
+    await source.set({ name: 'Synthetic gig', pendingInvoices: [{ id: 'invoice', amount: 100, description: 'Synthetic invoice', dueDate: '2026-09-14', status: 'paid', transactionId: 'payment' }] });
+    const row = { amount: 100, type: 'income', category: 'Gig', date: '2026-09-14', sourceId: 'gig', linkedInvoiceId: 'invoice', sourceAccountId: 'cash' };
+    await onTransactionWrite.run(await f.write(row));
+    const correction = await f.write({ ...row, amount: 150, date: '2026-09-15' });
+    await onTransactionWrite.run(correction);
+    assert.equal((await source.get()).data().pendingInvoices[0].amount, 150);
+    assert.equal((await source.get()).data().pendingInvoices[0].paidDate, '2026-09-15');
+    await onTransactionWrite.run(await f.write(null));
+    await onTransactionWrite.run(correction);
+    assert.equal((await source.get()).data().pendingInvoices[0].status, 'pending');
+    assert.equal((await source.get()).data().pendingInvoices[0].transactionId, undefined);
+    assert.equal((await f.account.get()).data().balance, 1000);
+});
+
+for (const deleteFirst of [false, true]) test(`invoice create and delete before first reconciliation, delete delivered first=${deleteFirst}`, async () => {
+    const f = await fixture(`invoice-fast-delete-${deleteFirst}`);
+    const source = f.root.collection('incomeSources').doc('gig');
+    await source.set({ name: 'Synthetic gig', pendingInvoices: [{ id: 'invoice', amount: 100, description: 'Synthetic invoice', dueDate: '2026-09-14', status: 'paid', transactionId: 'payment', paidDate: '2026-09-14' }] });
+    const created = await f.write({ amount: 100, type: 'income', category: 'Gig', date: '2026-09-14', sourceId: 'gig', linkedInvoiceId: 'invoice', sourceAccountId: 'cash' });
+    const deleted = await f.write(null);
+    if (deleteFirst) await assert.rejects(onTransactionWrite.run(deleted), /baseline required/);
+    await onTransactionWrite.run(created);
+    await onTransactionWrite.run(deleted);
+    await onTransactionWrite.run(created);
+    const invoice = (await source.get()).data().pendingInvoices[0];
+    assert.equal(invoice.status, 'pending');
+    assert.equal(invoice.transactionId, undefined);
+    assert.equal((await f.account.get()).data().balance, 1000);
+});
+
+for (const deleted of [true, false]) test(`transient invoice relinks reconcile every companion, deleted=${deleted}`, async () => {
+    const f = await fixture(`invoice-transient-${deleted}`);
+    const source = f.root.collection('incomeSources').doc('gig');
+    await source.set({ pendingInvoices: ['a', 'b'].map(id => ({ id, amount: 100, status: 'paid', transactionId: 'payment' })) });
+    const row = { amount: 100, type: 'income', category: 'Gig', date: '2026-09-14', sourceId: 'gig', linkedInvoiceId: 'a', sourceAccountId: 'cash' };
+    const created = await f.write(row);
+    const relinked = await f.write({ ...row, linkedInvoiceId: 'b' });
+    const last = await f.write(deleted ? null : row);
+    for (const event of [created, relinked, last, relinked]) await onTransactionWrite.run(event);
+    assert.deepEqual((await source.get()).data().pendingInvoices.map(row => row.status), [deleted ? 'pending' : 'paid', 'pending']);
+    assert.equal((await f.account.get()).data().balance, deleted ? 1000 : 1100);
+});
+
+test('invoice companion retry never reapplies money to a recreated account', async () => {
+    const f = await fixture('invoice-recreated-account');
+    await f.root.collection('incomeSources').doc('gig').set({ pendingInvoices: [{ id: 'invoice', amount: 100, status: 'paid' }] });
+    const created = await f.write({ amount: 100, type: 'income', category: 'Gig', date: '2026-09-14', sourceId: 'gig', linkedInvoiceId: 'invoice', sourceAccountId: 'cash' });
+    await onTransactionWrite.run(created);
+    await f.account.delete(); await f.account.set({ name: 'Replacement', type: 'checking', balance: 500 });
+    await onTransactionWrite.run(created);
+    assert.equal((await f.account.get()).data().balance, 500);
+});
+
+test('invoice restore baseline survives cleanup and delayed pre-restore events', async () => {
+    const f = await fixture('invoice-restore');
+    const source = f.root.collection('incomeSources').doc('gig');
+    const invoices = ['a', 'b'].map(id => ({ id, amount: 100, status: 'paid', transactionId: 'historical' }));
+    await source.set({ pendingInvoices: invoices });
+    const row = { amount: 100, type: 'income', category: 'Gig', date: '2026-09-14', sourceId: 'gig', linkedInvoiceId: 'b', sourceAccountId: 'cash' };
+    const old = await f.write(row);
+    const restored = await f.write({ ...row, linkedInvoiceId: 'a', _isRestore: true });
+    await onTransactionWrite.run(restored);
+    const cleanup = { ...restored, data: { before: restored.data.after, after: await f.tx.get() } };
+    for (const event of [cleanup, old, restored]) await onTransactionWrite.run(event);
+    assert.deepEqual((await source.get()).data().pendingInvoices, invoices);
+    assert.equal((await f.account.get()).data().balance, 1000);
+    await onTransactionWrite.run(await f.write(null));
+    assert.deepEqual((await source.get()).data().pendingInvoices.map(row => row.status), ['pending', 'paid']);
+});
+
+test('income deposits, corrections, relinks and deletion apply exactly once', async () => {
+    const f = await fixture('income');
+    const second = f.root.collection('accounts').doc('second');
+    await second.set({ name: 'Synthetic second', type: 'checking', balance: 1000 });
+    const row = { amount: 100, type: 'income', category: 'Salary', date: '2026-09-01', sourceAccountId: 'cash' };
+    const created = await f.write(row);
+    await Promise.all([onTransactionWrite.run(created), onTransactionWrite.run(created)]);
+    assert.equal((await f.account.get()).data().balance, 1100);
+    const corrected = await f.write({ ...row, amount: 150 });
+    await onTransactionWrite.run(corrected);
+    await onTransactionWrite.run(created);
+    assert.equal((await f.account.get()).data().balance, 1150);
+    await onTransactionWrite.run(await f.write({ ...row, amount: 150, sourceAccountId: 'second' }));
+    assert.equal((await f.account.get()).data().balance, 1000);
+    assert.equal((await second.get()).data().balance, 1150);
+    const deleted = await f.write(null);
+    await onTransactionWrite.run(deleted);
+    await onTransactionWrite.run(corrected);
+    assert.equal((await second.get()).data().balance, 1000);
+});
+
+test('percent-decoded event parameter cannot redirect the actual transaction document', async () => {
+    const f = await fixture('encoded-id');
+    const ref = f.root.collection('transactions').doc('payment%252Fid');
+    const event = await f.write(f.row, ref);
+    event.params.transactionId = decodeURIComponent(ref.id);
+    await onTransactionWrite.run(event);
+    assert.deepEqual(await f.balances(), [400, 900, 100]);
+    assert.equal((await f.root.collection('_paymentState').doc(`tx_${ref.id}`).get()).exists, true);
+});
+
+test('overlapping reset is refused until the owning sweep completes', async () => {
+    const f = await fixture('overlap');
+    const original = db.recursiveDelete;
+    let release;
+    let entered;
+    const started = new Promise(resolve => { entered = resolve; });
+    const pause = new Promise(resolve => { release = resolve; });
+    db.recursiveDelete = async function (...args) { entered(); await pause; return original.apply(this, args); };
+    try {
+        const first = clearMyData.run({ auth: { uid: f.uid }, data: {} });
+        await started;
+        await assert.rejects(clearMyData.run({ auth: { uid: f.uid }, data: {} }), /already running/);
+        assert.equal((await db.doc(`_accountLifecycle/${f.uid}`).get()).data().clearing, true);
+        release(); await first;
+        assert.equal((await db.doc(`_accountLifecycle/${f.uid}`).get()).data().clearing, false);
+    } finally { release(); db.recursiveDelete = original; }
+});
+
+test('legacy embedded installment keeps its corrected paid date without migrating balances', async () => {
+    const f = await fixture('legacy-date', true);
+    await f.debt.update({ bnplPlans: [{ id: 'legacy', remainingBalance: 400, installments: [{ id: 'inst', amount: 100, status: 'paid', paidDate: '2026-09-01' }] }] });
+    const row = { ...f.row, linkedPlanId: 'legacy', linkedInstallmentId: 'inst' };
+    await onTransactionWrite.run(await f.write({ ...row, _isRestore: true }));
+    await onTransactionWrite.run(await f.write({ ...row, date: '2026-09-02' }));
+    const debt = (await f.debt.get()).data();
+    assert.equal(debt.bnplPlans[0].installments[0].paidDate, '2026-09-02');
+    assert.equal(debt.bnplPlans[0].remainingBalance, 400);
+    const other = f.root.collection('debts').doc('other');
+    await other.set({ ...debt, bnplPlans: [{ ...debt.bnplPlans[0] }] });
+    await onTransactionWrite.run(await f.write({ ...row, linkedDebtId: 'other', date: '2026-09-03' }));
+    assert.equal((await f.debt.get()).data().bnplPlans[0].installments[0].paidDate, '2026-09-02');
+    assert.equal((await other.get()).data().bnplPlans[0].installments[0].paidDate, '2026-09-03');
+});
+
+test('a recreated target is not credited with the old target payment on reversal', async () => {
+    const f = await fixture('recreated-target');
+    await onTransactionWrite.run(await f.write(f.row));
+    await f.account.delete();
+    await f.account.set({ type: 'checking', balance: 2000 });
+    await onTransactionWrite.run(await f.write(null));
+    assert.equal((await f.account.get()).data().balance, 2000);
+});
+async function fixture(name, bnpl = false) {
+    const uid = `payment-${name}-${Date.now()}`;
+    const root = db.doc(`users/${uid}`);
+    const debt = root.collection('debts').doc('debt');
+    const account = root.collection('accounts').doc('cash');
+    const budget = root.collection('budgets').doc('budget');
+    const tx = root.collection('transactions').doc('payment');
+    await debt.set({ name: 'Synthetic debt', type: bnpl ? 'bnpl' : 'credit_card', balance: 500, rate: 0, minPayment: 100 });
+    await account.set({ name: 'Synthetic cash', type: 'checking', balance: 1000 });
+    await budget.set({ category: 'Debt', month: '2026-09', spent: 0, limit: 500 });
+    const row = { amount: 100, type: 'expense', category: 'Debt', date: '2026-09-01', description: 'Synthetic payment', linkedDebtId: 'debt', sourceAccountId: 'cash' };
+    async function write(data, ref = tx) {
+        const before = await ref.get();
+        if (data === null) await ref.delete(); else await ref.set(data);
+        return { id: `event-${++sequence}`, params: { userId: uid, transactionId: ref.id }, data: { before, after: await ref.get() } };
+    }
+    async function balances() {
+        const docs = await db.getAll(debt, account, budget);
+        return docs.map((d, i) => d.data()[i === 2 ? 'spent' : 'balance']);
+    }
+    return { uid, root, debt, account, budget, tx, row, write, balances };
+}
+
+test('duplicate and concurrent delivery applies one normal payment exactly once', async () => {
+    const f = await fixture('duplicate'); const event = await f.write(f.row);
+    await Promise.all([onTransactionWrite.run(event), onTransactionWrite.run(event)]);
+    await onTransactionWrite.run(event);
+    assert.deepEqual(await f.balances(), [400, 900, 100]);
+});
+
+test('update arriving before create converges to the latest transaction, and late events cannot undo deletion', async () => {
+    const f = await fixture('order');
+    const create = await f.write(f.row);
+    const update = await f.write({ ...f.row, amount: 150 });
+    // A missing baseline may defer the update, but must not partially apply it.
+    try { await onTransactionWrite.run(update); } catch (error) { assert.match(error.message, /baseline/i); }
+    await onTransactionWrite.run(create);
+    assert.deepEqual(await f.balances(), [350, 850, 150]);
+    const deleted = await f.write(null);
+    await onTransactionWrite.run(deleted);
+    await onTransactionWrite.run(update);
+    await onTransactionWrite.run(create);
+    assert.deepEqual(await f.balances(), [500, 1000, 0]);
+});
+
+test('interrupted processing commits none of the contribution, then retry commits all once', async () => {
+    const f = await fixture('interruption'); const event = await f.write(f.row);
+    const original = db.runTransaction;
+    db.runTransaction = function (callback, ...options) {
+        return original.call(this, async t => { await callback(t); throw Error('Synthetic interruption before commit'); }, ...options);
+    };
+    try { await assert.rejects(onTransactionWrite.run(event), /Synthetic interruption/); }
+    finally { db.runTransaction = original; }
+    assert.deepEqual(await f.balances(), [500, 1000, 0]);
+    await onTransactionWrite.run(event);
+    await onTransactionWrite.run(event);
+    assert.deepEqual(await f.balances(), [400, 900, 100]);
+});
+
+test('full BNPL payment reversal reopens the plan, installment and provider obligation', async () => {
+    const f = await fixture('reversal', true);
+    const plan = f.debt.collection('bnpl_plans').doc('plan');
+    await plan.set({ userId: f.uid, merchant: 'Synthetic purchase', totalAmount: 100, remainingBalance: 100, status: 'active', installmentsPaid: 0, installments: [{ id: 'i1', amount: 100, dueDate: '2026-09-01', status: 'pending' }] });
+    const event = await f.write({ ...f.row, linkedPlanId: 'plan', linkedInstallmentId: 'i1' });
+    await onTransactionWrite.run(event);
+    assert.equal((await plan.get()).data().status, 'completed');
+    assert.deepEqual((await plan.get()).data().installments[0].transactionIds, ['payment']);
+    const deleted = await f.write(null); await onTransactionWrite.run(deleted);
+    await onBNPLPlanWrite.run({ params: { userId: f.uid, debtId: 'debt', planId: 'plan' } });
+    const state = (await plan.get()).data();
+    assert.equal(state.remainingBalance, 100); assert.equal(state.status, 'active');
+    assert.equal(state.installmentsPaid, 0); assert.equal(state.installments[0].status, 'pending');
+    assert.equal((await f.debt.get()).data().balance, 100);
+    assert.equal((await f.debt.get()).data().minPayment, 100);
+    await onTransactionWrite.run(deleted);
+    assert.equal((await plan.get()).data().remainingBalance, 100);
+});
+
+test('unbaselined historical edits fail closed instead of guessing already-applied money', async () => {
+    const f = await fixture('historical'); await f.write(f.row);
+    await f.debt.update({ balance: 400 }); await f.account.update({ balance: 900 }); await f.budget.update({ spent: 100 });
+    const edited = await f.write({ ...f.row, amount: 150 });
+    await assert.rejects(onTransactionWrite.run(edited), /baseline/i);
+    assert.deepEqual(await f.balances(), [400, 900, 100]);
+});
+
+test('moving a payment between debts restores the old target and charges the new target once', async () => {
+    const f = await fixture('move'); const other = f.root.collection('debts').doc('other');
+    await other.set({ type: 'credit_card', balance: 800 });
+    await onTransactionWrite.run(await f.write(f.row));
+    const moved = await f.write({ ...f.row, linkedDebtId: 'other' });
+    await onTransactionWrite.run(moved); await onTransactionWrite.run(moved);
+    assert.deepEqual(await f.balances(), [500, 900, 100]);
+    assert.equal((await other.get()).data().balance, 700);
+});
+
+test('zero-clamped balance retains excess contribution so reversal loses no money', async () => {
+    const f = await fixture('clamp'); await f.debt.update({ type: 'loan', balance: 50 });
+    const paid = await f.write(f.row); await onTransactionWrite.run(paid);
+    assert.equal((await f.debt.get()).data().balance, 0);
+    await onTransactionWrite.run(await f.write(null));
+    assert.deepEqual(await f.balances(), [50, 1000, 0]);
+});
+
+test('card overpayment exposes credit and reverses exactly after duplicate delivery and edit', async () => {
+    const f = await fixture('credit'); await f.debt.update({ balance: 50 });
+    const paid = await f.write(f.row);
+    await Promise.all([onTransactionWrite.run(paid), onTransactionWrite.run(paid)]);
+    assert.deepEqual(await f.balances(), [-50, 900, 100]);
+    await onTransactionWrite.run(await f.write({ ...f.row, amount: 125 }));
+    assert.deepEqual(await f.balances(), [-75, 875, 125]);
+    await onTransactionWrite.run(await f.write(null));
+    assert.deepEqual(await f.balances(), [50, 1000, 0]);
+});
+
+test('a missing target never receives a reversal for money that was not applied', async () => {
+    const f = await fixture('missing'); await f.account.delete();
+    await onTransactionWrite.run(await f.write(f.row));
+    await f.account.set({ name: 'New account', type: 'checking', balance: 1000 });
+    await onTransactionWrite.run(await f.write(null));
+    assert.equal((await f.account.get()).data().balance, 1000);
+});
+
+test('clearing data prevents delayed events from recreating receipts and permits new payments after reset', async () => {
+    const f = await fixture('clear'); const event = await f.write(f.row);
+    await onTransactionWrite.run(event);
+    await clearMyData.run({ auth: { uid: f.uid }, data: {} });
+    await onTransactionWrite.run(event);
+    assert.equal((await f.root.collection('_paymentState').get()).size, 0);
+    await f.account.set({ type: 'checking', balance: 1000 });
+    await f.debt.set({ type: 'credit_card', balance: 500 });
+    await onTransactionWrite.run(await f.write(f.row));
+    assert.equal((await f.account.get()).data().balance, 900);
+    assert.equal((await f.debt.get()).data().balance, 400);
+});
+
+test('budget reconciliation before delayed trigger does not count the same payment again', async () => {
+    const f = await fixture('budget-order'); const event = await f.write(f.row);
+    await reconcileBudgetsForUser(db, f.uid, new Date(2026, 8, 10));
+    assert.equal((await f.budget.get()).data().spent, 100);
+    await onTransactionWrite.run(event);
+    assert.deepEqual(await f.balances(), [400, 900, 100]);
+});
+
+test('card purchase and checking-funded payment conserve net worth through correction and deletion', async () => {
+    const f = await fixture('conservation');
+    const chargeRef = f.root.collection('transactions').doc('charge');
+    const charge = await f.write({ amount: 100, type: 'expense', sourceDebtId: 'debt', date: '2026-09-01', category: 'Shopping' }, chargeRef);
+    await onTransactionWrite.run(charge);
+    assert.deepEqual(await f.balances(), [600, 1000, 0]); // Net worth 400.
+    const payment = await f.write({ ...f.row, amount: 200 });
+    await onTransactionWrite.run(payment); await onTransactionWrite.run(payment);
+    assert.deepEqual(await f.balances(), [400, 800, 200]); // Still 400.
+    await onTransactionWrite.run(await f.write({ ...f.row, amount: 150 }));
+    assert.deepEqual(await f.balances(), [450, 850, 150]);
+    await onTransactionWrite.run(await f.write(null));
+    assert.deepEqual(await f.balances(), [600, 1000, 0]);
+    await onTransactionWrite.run(await f.write(null, chargeRef));
+    assert.deepEqual(await f.balances(), [500, 1000, 0]);
+});
+
+for (const type of ['credit_card', 'loan']) for (const reverse of [false, true]) test(`two separate payments crossing zero, ${type}, delivery reversed=${reverse}`, async () => {
+    const f = await fixture(`separate-${type}-${reverse}`); await f.debt.update({ type, balance: 50 });
+    const second = f.root.collection('transactions').doc('second');
+    const firstEvent = await f.write({ ...f.row, amount: 40 });
+    const secondEvent = await f.write({ ...f.row, amount: 30 }, second);
+    for (const event of reverse ? [secondEvent, firstEvent] : [firstEvent, secondEvent]) await onTransactionWrite.run(event);
+    assert.deepEqual(await f.balances(), [type === 'credit_card' ? -20 : 0, 930, 70]);
+    await onTransactionWrite.run(await f.write(null));
+    assert.deepEqual(await f.balances(), [20, 970, 30]);
+    await onTransactionWrite.run(await f.write(null, second));
+    assert.deepEqual(await f.balances(), [50, 1000, 0]);
+});

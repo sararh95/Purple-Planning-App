@@ -1,0 +1,217 @@
+// BL-O134 rehearsal: production-shaped legacy data (balances as the ed20de4
+// trigger left them, no receipts), then the baseline, then the NEW trigger.
+const assert = require('node:assert/strict');
+const { test, before, after } = require('node:test');
+const { execFileSync } = require('node:child_process');
+const path = require('node:path');
+const admin = require('firebase-admin');
+for (const key of ['FIRESTORE_EMULATOR_HOST', 'FIREBASE_EMULATOR_HUB']) {
+    if (!/^(localhost|127\.0\.0\.1):\d+$/.test(process.env[key] || '')) throw Error(`Local ${key} required`);
+}
+if (!process.env.GCLOUD_PROJECT?.startsWith('demo-')) throw Error('Demo project required');
+admin.initializeApp({ projectId: process.env.GCLOUD_PROJECT });
+const db = admin.firestore();
+const { onTransactionWrite } = require('../lib/triggers');
+const { planPaymentBaseline, applyPaymentBaseline } = require('../lib/paymentBaseline');
+const hub = `http://${process.env.FIREBASE_EMULATOR_HUB}`;
+async function toggle(action) {
+    const response = await fetch(`${hub}/functions/${action}BackgroundTriggers`, { method: 'PUT' });
+    assert.equal(response.ok, true, 'Own emulator hub must control deterministic event delivery');
+}
+before(() => toggle('disable'));
+after(async () => { await toggle('enable'); await admin.app().delete(); });
+
+let sequence = 0;
+async function legacyUser(name) {
+    const uid = `baseline-${name}-${Date.now()}`;
+    const root = db.doc(`users/${uid}`);
+    // As the old trigger left them: a $500 loan paid $100 from $1000 cash.
+    await root.collection('debts').doc('loan').set({ name: 'Synthetic loan', type: 'loan', balance: 400, minPayment: 50 });
+    await root.collection('accounts').doc('cash').set({ name: 'Synthetic cash', type: 'checking', balance: 900 });
+    await root.collection('budgets').doc('debt').set({ category: 'Debt', month: '2026-08', spent: 100, limit: 500 });
+    const row = { amount: 100, type: 'expense', category: 'Debt', date: '2026-08-01', description: 'Legacy payment', linkedDebtId: 'loan', sourceAccountId: 'cash' };
+    await root.collection('transactions').doc('pay').set(row);
+    async function write(data, id = 'pay') {
+        const ref = root.collection('transactions').doc(id);
+        const beforeSnap = await ref.get();
+        if (data === null) await ref.delete(); else await ref.set(data);
+        return { id: `baseline-event-${++sequence}`, params: { userId: uid, transactionId: id }, data: { before: beforeSnap, after: await ref.get() } };
+    }
+    const value = async (p, field = 'balance') => (await root.collection(p.split('/')[0]).doc(p.split('/').slice(1).join('/')).get()).data()[field];
+    const balances = async () => [await value('debts/loan'), await value('accounts/cash')];
+    const baseline = async () => applyPaymentBaseline(db, uid, await planPaymentBaseline(db, uid));
+    return { uid, root, row, write, balances, value, baseline };
+}
+
+test('legacy edits fail closed until baselined, then move only the difference and reverse exactly', async () => {
+    const u = await legacyUser('edit');
+    const refused = await u.write({ ...u.row, amount: 120 });
+    await assert.rejects(onTransactionWrite.run(refused), /Payment baseline required/);
+    await u.write(u.row); // put it back; nothing was applied
+    assert.deepEqual(await u.balances(), [400, 900]);
+
+    const plan = await planPaymentBaseline(db, u.uid);
+    assert.equal(plan.report.toCreate, 1);
+    assert.equal((await u.root.collection('_paymentState').get()).size, 0, 'dry run writes nothing');
+    const report = await applyPaymentBaseline(db, u.uid, plan);
+    assert.equal(report.created, 1);
+    assert.equal(report.fingerprintAfter, report.fingerprintBefore, 'baseline touches nothing but receipts');
+    assert.deepEqual(await u.balances(), [400, 900], 'baseline moves no money');
+
+    await onTransactionWrite.run(await u.write({ ...u.row, amount: 150 }));
+    assert.deepEqual(await u.balances(), [350, 850]);
+    await onTransactionWrite.run(await u.write(null));
+    assert.deepEqual(await u.balances(), [500, 1000], 'deleting returns the pre-payment balances');
+    await onTransactionWrite.run(refused); // the stale refused event finally retries
+    assert.deepEqual(await u.balances(), [500, 1000], 'a late retry cannot re-apply');
+});
+
+test('a metadata-only edit after baseline moves no money', async () => {
+    const u = await legacyUser('metadata');
+    await u.baseline();
+    await onTransactionWrite.run(await u.write({ ...u.row, description: 'Renamed' }));
+    assert.deepEqual(await u.balances(), [400, 900]);
+});
+
+test('duplicate delivery of a post-baseline edit applies once', async () => {
+    const u = await legacyUser('duplicate');
+    await u.baseline();
+    const edit = await u.write({ ...u.row, amount: 130 });
+    await Promise.all([onTransactionWrite.run(edit), onTransactionWrite.run(edit)]);
+    await onTransactionWrite.run(edit);
+    assert.deepEqual(await u.balances(), [370, 870]);
+});
+
+test('a legacy invoice deposit: correction and deletion keep invoice and account in step', async () => {
+    const u = await legacyUser('invoice');
+    const source = u.root.collection('incomeSources').doc('gig');
+    await source.set({ name: 'Synthetic gig', pendingInvoices: [{ id: 'inv', amount: 100, description: 'Synthetic invoice', dueDate: '2026-08-05', status: 'paid', paidDate: '2026-08-05', transactionId: 'deposit' }] });
+    const row = { amount: 100, type: 'income', category: 'Gig', date: '2026-08-05', description: 'Invoice paid', sourceId: 'gig', linkedInvoiceId: 'inv', sourceAccountId: 'cash' };
+    await u.root.collection('transactions').doc('deposit').set(row);
+    // The old trigger subtracted the raw amount even for income; that is what happened.
+    await u.root.collection('accounts').doc('cash').update({ balance: 800 });
+    await u.baseline();
+    await onTransactionWrite.run(await u.write({ ...row, amount: 120 }, 'deposit'));
+    let invoice = (await source.get()).data().pendingInvoices[0];
+    assert.equal(invoice.amount, 120);
+    assert.equal(invoice.status, 'paid');
+    assert.equal(await u.value('accounts/cash'), 1020, 'old -100 reversed, today\'s +120 deposit applied');
+    await onTransactionWrite.run(await u.write(null, 'deposit'));
+    invoice = (await source.get()).data().pendingInvoices[0];
+    assert.equal(invoice.status, 'pending');
+    assert.equal(await u.value('accounts/cash'), 900);
+});
+
+test('rerun is idempotent, and an existing receipt is preserved and reported, never overwritten', async () => {
+    const u = await legacyUser('rerun');
+    assert.equal((await u.baseline()).created, 1);
+    const second = await u.baseline();
+    assert.equal(second.created, 0);
+    assert.equal(second.alreadyBaselined, 1);
+    const receipt = u.root.collection('_paymentState').doc('tx_pay');
+    const stored = (await receipt.get()).data();
+    await u.root.collection('transactions').doc('pay').set({ ...u.row, amount: 999 }); // event still pending
+    const third = await u.baseline();
+    assert.equal(third.created, 0);
+    assert.equal(third.receiptMismatches.length, 1);
+    assert.deepEqual((await receipt.get()).data().effects, stored.effects);
+});
+
+test('a receipt the live trigger writes between dry run and apply wins', async () => {
+    const u = await legacyUser('receipt-race');
+    const plan = await planPaymentBaseline(db, u.uid);
+    const receipt = u.root.collection('_paymentState').doc('tx_pay');
+    await receipt.set({ row: null, effects: {}, targetCreatedAt: {}, version: 1, marker: 'live' });
+    const report = await applyPaymentBaseline(db, u.uid, plan);
+    assert.equal(report.created, 0);
+    assert.equal((await receipt.get()).data().marker, 'live');
+});
+
+test('a row edited between dry run and apply is skipped, listed, and picked up by a rerun', async () => {
+    const u = await legacyUser('race');
+    const plan = await planPaymentBaseline(db, u.uid);
+    await u.root.collection('transactions').doc('pay').update({ description: 'edited mid-run' });
+    const report = await applyPaymentBaseline(db, u.uid, plan);
+    assert.equal(report.created, 0);
+    assert.deepEqual(report.changedSincePlan, ['pay']);
+    assert.equal((await u.baseline()).created, 1);
+});
+
+test('a target recreated between dry run and apply is not baselined against the new one', async () => {
+    const u = await legacyUser('recreated');
+    const plan = await planPaymentBaseline(db, u.uid);
+    const loan = u.root.collection('debts').doc('loan');
+    const data = (await loan.get()).data();
+    await loan.delete(); await loan.set(data);
+    const report = await applyPaymentBaseline(db, u.uid, plan);
+    assert.deepEqual(report.changedSincePlan, ['pay']);
+});
+
+test('BNPL installment payment reverses plan, installment and account; plan drift is reported, not repaired', async () => {
+    const u = await legacyUser('bnpl');
+    const provider = u.root.collection('debts').doc('klarna');
+    await provider.set({ name: 'Synthetic BNPL', type: 'bnpl', balance: 200, minPayment: 0 });
+    const installments = [{ id: 'i1', amount: 100, dueDate: '2026-08-01', status: 'paid', paidDate: '2026-08-01' }, { id: 'i2', amount: 100, dueDate: '2026-09-01', status: 'pending' }, { id: 'i3', amount: 100, dueDate: '2026-10-01', status: 'pending' }];
+    await provider.collection('bnpl_plans').doc('p1').set({ merchant: 'Shop', totalAmount: 300, remainingBalance: 200, status: 'active', installments, installmentsPaid: 1, frequency: 'monthly', startDate: '2026-08-01', userId: u.uid });
+    await provider.collection('bnpl_plans').doc('p2').set({ merchant: 'Drifted', totalAmount: 300, remainingBalance: 250, status: 'active', installments: [], frequency: 'monthly', startDate: '2026-08-01', userId: u.uid });
+    const row = { amount: 100, type: 'expense', category: 'BNPL', date: '2026-08-01', description: 'Installment', linkedDebtId: 'klarna', linkedPlanId: 'p1', linkedInstallmentId: 'i1', sourceAccountId: 'cash' };
+    await u.root.collection('transactions').doc('bnpl').set(row);
+    await u.root.collection('accounts').doc('cash').update({ balance: 800 });
+
+    const report = await u.baseline();
+    assert.equal(report.created, 2);
+    assert.deepEqual(report.bnplPlanDrift.map(d => d.path.split('/').pop()), ['p2']);
+    assert.equal((await provider.collection('bnpl_plans').doc('p2').get()).data().remainingBalance, 250, 'drift is not repaired');
+
+    await onTransactionWrite.run(await u.write(null, 'bnpl'));
+    const plan = (await provider.collection('bnpl_plans').doc('p1').get()).data();
+    assert.equal(plan.remainingBalance, 300);
+    assert.equal(plan.installments[0].status, 'pending');
+    assert.equal(await u.value('accounts/cash'), 900);
+    assert.equal((await provider.get()).data().balance, 200, 'the provider total belongs to the plan aggregation, not this trigger');
+});
+
+test('where the old rule differs, the receipt records what the old trigger did, so a delete undoes it exactly', async () => {
+    const u = await legacyUser('legacy-rule');
+    // The old trigger subtracted a raw amount for ANY row with sourceAccountId,
+    // income included. Today's rule would credit it. The money that moved was -50.
+    await u.root.collection('transactions').doc('refund').set({ amount: 50, type: 'income', category: 'Refund', date: '2026-08-02', sourceAccountId: 'cash' });
+    await u.root.collection('accounts').doc('cash').update({ balance: 850 });
+    const report = await u.baseline();
+    assert.deepEqual(report.ruleDifferences.map(d => d.transactionId), ['refund']);
+    await onTransactionWrite.run(await u.write(null, 'refund'));
+    assert.equal(await u.value('accounts/cash'), 900);
+});
+
+test('card mirror: a charge reverses on both the mirror account and its debt', async () => {
+    const u = await legacyUser('mirror');
+    await u.root.collection('accounts').doc('card-acct').set({ name: 'Card', type: 'credit_card', balance: -300 });
+    await u.root.collection('debts').doc('card').set({ name: 'Card', type: 'credit_card', balance: 300, linkedAccountId: 'card-acct' });
+    await u.root.collection('transactions').doc('buy').set({ amount: 40, type: 'expense', category: 'Food', date: '2026-08-03', sourceAccountId: 'card-acct' });
+    await u.baseline();
+    await onTransactionWrite.run(await u.write(null, 'buy'));
+    assert.equal(await u.value('accounts/card-acct'), -260);
+    assert.equal(await u.value('debts/card'), 260);
+});
+
+test('CLI: dry run by default, and --apply refuses inside the quiet window', async () => {
+    const u = await legacyUser('cli');
+    const script = path.join(__dirname, 'payment-baseline.cjs');
+    const run = (...extra) => { try { return { code: 0, out: execFileSync('node', [script, '--project', process.env.GCLOUD_PROJECT, '--user', u.uid, ...extra], { encoding: 'utf8' }) }; } catch (e) { return { code: e.status, out: e.stdout + e.stderr }; } };
+    assert.equal(run().code, 0);
+    assert.equal(run('--require-complete').code, 1, 'the deploy gate fails before the baseline');
+    assert.equal((await u.root.collection('_paymentState').get()).size, 0);
+    const refused = run('--apply');
+    assert.equal(refused.code, 1);
+    assert.match(refused.out, /quiet window/);
+    assert.equal((await u.root.collection('_paymentState').get()).size, 0);
+    assert.equal(run('--apply', '--quiet-minutes', '0').code, 0);
+    assert.equal((await u.root.collection('_paymentState').get()).size, 1);
+    assert.match(run().out, /1 already had receipts, 0 to create/);
+    assert.equal(run('--require-complete').code, 0, 'the deploy gate passes after it');
+    await u.root.collection('transactions').doc('late').set({ ...u.row, amount: 5 });
+    assert.equal(run('--require-complete').code, 1, 'a row written under the old trigger after the baseline blocks the deploy');
+    assert.notEqual(run('--all-users').code, 0, '--user and --all-users together are refused');
+    assert.throws(() => execFileSync('node', [script, '--project', process.env.GCLOUD_PROJECT], { stdio: 'pipe' }), 'no scope is refused');
+    assert.throws(() => execFileSync('node', [script, '--user', u.uid], { stdio: 'pipe' }), 'no project is refused');
+});

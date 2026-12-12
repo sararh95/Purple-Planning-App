@@ -1,0 +1,153 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
+
+# Every push used to run this workflow TWICE. A `claude/**` branch with an open
+# PR matched the push trigger AND the pull_request trigger, so all six jobs ran
+# twice for one push — and two of them boot Firebase emulators. Branch pushes are
+# covered by the pull_request trigger; `main` keeps its push trigger so merges
+# are still verified.
+#
+# The concurrency group is the second half: without it, pushing twice in quick
+# succession left the first run going to completion even though its result could
+# no longer matter. Superseded runs are now cancelled — except on `main`, where a
+# cancelled build would leave the branch's real status unknown.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  frontend:
+    name: Frontend typecheck + lint + build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      # BL-O86: Biome's noFloatingPromises. The project runs TypeScript 7, which
+      # typescript-eslint still cannot parse (peer-capped below 6.1), so ESLint was
+      # never an option. Biome is a Rust binary with no TypeScript peer dependency,
+      # so the conflict does not apply. Only that one rule is enabled.
+      - run: npm run lint
+      - run: npm run build
+
+  functions:
+    name: Functions build (strict)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: functions
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: functions/package-lock.json
+      - run: npm ci
+      - run: npm run build
+
+  unit-tests:
+    name: Unit tests (money math)
+    runs-on: ubuntu-latest
+    # Runners are UTC, where the DST regression tests in dateUtils.test.ts pass
+    # trivially — a UTC-parse/local-mutate bug cannot show itself without an
+    # offset change. Pin a DST-observing zone so those guards actually bite.
+    env:
+      TZ: America/Los_Angeles
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run test:unit
+
+  e2e-smoke:
+    name: Chrome E2E smoke (emulators)
+    runs-on: ubuntu-latest
+    needs: [frontend, functions]
+    # Sara's account has a $0 Actions budget with "stop usage" on, so an
+    # overrun does not bill her — it STOPS CI until the monthly reset. This is
+    # the most expensive job in the workflow (~5 billed minutes: it boots the
+    # Firebase emulators, builds functions, and drives a browser), so it is not
+    # worth spending on every intermediate push to a draft PR.
+    #
+    # Runs when it actually protects something: any push to `main`, and any PR
+    # that is no longer a draft — i.e. immediately before it can be merged.
+    # A draft PR still gets typecheck, lint, build, unit tests and rules on
+    # every push, which is ~5 minutes and catches most regressions.
+    if: github.event_name == 'push' || github.event.pull_request.draft == false
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "21"
+      - run: npm ci
+      - run: npm ci
+        working-directory: functions
+      - run: echo "GOOGLE_GEN_AI_KEY=dummy-ci-value" > functions/.env
+      - run: npm install -g firebase-tools
+      - run: npx playwright install --with-deps chromium
+      - run: npx playwright test
+
+  rules-tests:
+    name: Firestore security rules
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "21"
+      - run: npm ci
+      - run: npm install -g firebase-tools
+      # demo- project ids run the emulators fully offline (no credentials).
+      - run: npm run test:rules
+
+  cascade-test:
+    name: Money-math cascade regression test
+    # Same reasoning as e2e-smoke above (~2 billed minutes, boots emulators).
+    if: github.event_name == 'push' || github.event.pull_request.draft == false
+    runs-on: ubuntu-latest
+    needs: functions
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: functions/package-lock.json
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "21"
+      - run: npm ci
+        working-directory: functions
+      - run: npm run build
+        working-directory: functions
+      # defineSecret needs a value at load time in the emulator; a dummy is
+      # fine — the cascade test never calls Gemini.
+      - run: echo "GOOGLE_GEN_AI_KEY=dummy-ci-value" > functions/.env
+      - run: npm install -g firebase-tools
+      # demo- project ids run the emulators fully offline (no credentials).
+      - run: firebase emulators:exec --only functions,firestore,auth,storage --project demo-purple-planning "node functions/scripts/test-cascade.cjs && node --test functions/scripts/test-maintenance-safety.cjs && node --test functions/scripts/test-payment-reliability.cjs && node --test functions/scripts/test-payment-baseline.cjs"

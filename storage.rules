@@ -1,0 +1,25 @@
+rules_version = '2';
+
+// Firebase Storage Security Rules
+service firebase.storage {
+  match /b/{bucket}/o {
+    
+    // User uploads - allow authenticated users to upload their own files
+    // with size and type restrictions
+    match /user-uploads/{userId}/{allPaths=**} {
+      allow read: if request.auth != null && request.auth.uid == userId;
+      
+      allow write: if request.auth != null 
+        && request.auth.uid == userId
+        // Enforce 10MB file size limit
+        && request.resource.size < 10 * 1024 * 1024
+        // Only allow PDF and image files
+        && request.resource.contentType.matches('application/pdf|image/.*');
+    }
+    
+    // Deny all other access
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

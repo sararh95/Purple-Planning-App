@@ -1,0 +1,14 @@
+{
+    "name": "Purple Planning",
+    "short_name": "Purple",
+    "description": "Personal finance planning — budgets, goals, debts, and AI insights.",
+    "start_url": "/",
+    "scope": "/",
+    "display": "standalone",
+    "background_color": "#191022",
+    "theme_color": "#7f13ec",
+    "icons": [
+        { "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" },
+        { "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "maskable" }
+    ]
+}

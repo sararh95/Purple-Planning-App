@@ -1,0 +1,298 @@
+@import "tailwindcss";
+@variant dark (&:where(.dark, .dark *));
+
+:root {
+    /* Light Mode (Lilac Theme) */
+    --color-primary: #a78bfa;
+    /* Soft Purple */
+    --color-primary-dark: #8b5cf6;
+    --color-primary-light: #c4b5fd;
+    --color-background-base: #faf5ff;
+    /* Very light lilac/white */
+    --color-background-surface: #ffffff;
+    --color-surface-border: #e9d5ff;
+    /* Lavender border */
+    --color-text-main: #1e293b;
+    /* Deep Slate */
+    --color-text-muted: #64748b;
+    /* Slate 500 */
+    --color-accent-teal: #2dd4bf;
+    --color-accent-pink: #f472b6;
+
+    --color-sidebar-bg: #f3e8ff;
+    /* Light Lilac Sidebar */
+    --color-sidebar-border: #d8b4fe;
+}
+
+.dark {
+    /* Dark Mode (Dark Amethyst Theme) */
+    --color-primary: #7f13ec;
+    --color-primary-dark: #6b10c6;
+    --color-primary-light: #a78bfa;
+    --color-background-base: #191022;
+    /* Deep Dark Purple */
+    --color-background-surface: #261933;
+    --color-surface-border: #4d3267;
+    --color-text-main: #ffffff;
+    --color-text-muted: #ad92c9;
+    --color-accent-teal: #2dd4bf;
+    --color-accent-pink: #f472b6;
+
+    --color-sidebar-bg: #1a1122;
+    --color-sidebar-border: #4d3267;
+}
+
+@theme {
+    --color-primary: var(--color-primary);
+    --color-primary-dark: var(--color-primary-dark);
+    --color-primary-light: var(--color-primary-light);
+    --color-background-light: var(--color-background-base);
+    /* Mapping legacy name to variable */
+    --color-background-dark: var(--color-background-base);
+    /* Mapping legacy name to variable */
+    --color-background-base: var(--color-background-base);
+    --color-background-surface: var(--color-background-surface);
+    --color-text-main: var(--color-text-main);
+    --color-surface-dark: var(--color-background-surface);
+    --color-surface-highlight: var(--color-surface-border);
+    /* Reusing border color for highlight in some cases, or define new */
+    --color-surface-border: var(--color-surface-border);
+    --color-text-muted: var(--color-text-muted);
+    --color-text-secondary: var(--color-text-muted);
+    --color-accent-teal: var(--color-accent-teal);
+    --color-accent-pink: var(--color-accent-pink);
+
+    --animate-shimmer: shimmer 2s linear infinite;
+
+    @keyframes shimmer {
+        from {
+            transform: translateX(-100%);
+        }
+
+        to {
+            transform: translateX(100%);
+        }
+    }
+
+    /* Modal entrance. The codebase carried `animate-in fade-in zoom-in-95`
+       classes in 23 files, but tailwindcss-animate was never installed, so
+       none of them did anything. These are the real definitions, consumed by
+       the shared <Modal> shell. */
+    --animate-modal-backdrop: modal-backdrop 160ms ease-out;
+    --animate-modal-panel: modal-panel 180ms cubic-bezier(0.16, 1, 0.3, 1);
+
+    @keyframes modal-backdrop {
+        from {
+            opacity: 0;
+        }
+
+        to {
+            opacity: 1;
+        }
+    }
+
+    @keyframes modal-panel {
+        from {
+            opacity: 0;
+            transform: scale(0.96) translateY(8px);
+        }
+
+        to {
+            opacity: 1;
+            transform: scale(1) translateY(0);
+        }
+    }
+
+    @keyframes skeleton-pulse {
+        0%, 100% {
+            opacity: 1;
+        }
+
+        50% {
+            opacity: 0.55;
+        }
+    }
+
+    @keyframes golden-celebration {
+        0% {
+            box-shadow: 0 0 0 0 rgba(251, 191, 36, 0.4);
+            transform: scale(1);
+        }
+
+        25% {
+            box-shadow: 0 0 20px 10px rgba(251, 191, 36, 0.3);
+            transform: scale(1.02);
+        }
+
+        50% {
+            box-shadow: 0 0 30px 15px rgba(251, 191, 36, 0.2);
+            transform: scale(1.01);
+        }
+
+        75% {
+            box-shadow: 0 0 15px 5px rgba(251, 191, 36, 0.1);
+            transform: scale(1.005);
+        }
+
+        100% {
+            box-shadow: 0 0 0 0 rgba(251, 191, 36, 0);
+            transform: scale(1);
+        }
+    }
+
+    --animate-golden-celebration: golden-celebration 4s ease-out forwards;
+
+    --font-display: "Inter",
+    sans-serif;
+    --font-body: "Inter",
+    sans-serif;
+}
+
+/* Global Styles & Scrollbars */
+body {
+    font-family: 'Inter', sans-serif;
+}
+
+::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+}
+
+::-webkit-scrollbar-track {
+    background: transparent;
+    /* Cleaner track */
+}
+
+/* Light mode thumb default */
+::-webkit-scrollbar-thumb {
+    background: #e2e8f0;
+    /* slate-200 */
+    border-radius: 4px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+    background: #cbd5e1;
+    /* slate-300 */
+}
+
+/* Dark mode overrides */
+.dark ::-webkit-scrollbar-thumb {
+    background: #4d3267;
+}
+
+.dark ::-webkit-scrollbar-thumb:hover {
+    background: #7f13ec;
+}
+
+/* Material Symbols Fill variation */
+.material-symbols-outlined {
+    font-variation-settings: 'FILL' 0, 'wght' 400, 'GRAD' 0, 'opsz' 24;
+}
+
+.material-symbols-outlined.filled,
+.material-symbols-filled {
+    font-variation-settings: 'FILL' 1, 'wght' 400, 'GRAD' 0, 'opsz' 24;
+}
+
+/* Input Range Styles */
+input[type=range] {
+    -webkit-appearance: none;
+    appearance: none;
+    background: transparent;
+}
+
+input[type=range]::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    height: 16px;
+    width: 16px;
+    border-radius: 50%;
+    background: #ffffff;
+    cursor: pointer;
+    margin-top: -6px;
+    box-shadow: 0 0 0 2px #7f13ec;
+}
+
+input[type=range]::-webkit-slider-runnable-track {
+    width: 100%;
+    height: 4px;
+    cursor: pointer;
+    background: #4d3267;
+    border-radius: 2px;
+}
+
+input[type=range]:focus::-webkit-slider-runnable-track {
+    background: #7f13ec;
+}
+
+.glass-panel {
+    background: rgba(38, 25, 51, 0.7);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+    border: 1px solid rgba(139, 92, 246, 0.15);
+}
+
+/* Glassmorphism hover effect for cards */
+.glass-hover {
+    transition: all 0.3s ease;
+}
+
+.glass-hover:hover {
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+    box-shadow: 0 8px 32px rgba(0, 0, 0, 0.1), inset 0 0 0 1px rgba(255, 255, 255, 0.1);
+}
+
+.dark .glass-hover:hover {
+    box-shadow: 0 8px 32px rgba(0, 0, 0, 0.3), inset 0 0 0 1px rgba(255, 255, 255, 0.05);
+}
+
+/* Golden celebration animation */
+.animate-golden-celebration {
+    animation: golden-celebration 4s ease-out forwards;
+}
+
+/* Trophy watermark animation */
+@keyframes trophy-appear {
+    0% {
+        opacity: 0;
+        transform: scale(0.5) rotate(-15deg);
+    }
+
+    50% {
+        opacity: 0.15;
+        transform: scale(1.2) rotate(5deg);
+    }
+
+    100% {
+        opacity: 0.08;
+        transform: scale(1) rotate(0deg);
+    }
+}
+
+.animate-trophy-watermark {
+    animation: trophy-appear 2s ease-out forwards;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+    display: none;
+}
+
+.no-scrollbar {
+    -ms-overflow-style: none;
+    scrollbar-width: none;
+}
+
+/* Honour the OS "reduce motion" setting. The modal still fades so the state
+   change stays perceivable, but nothing scales or translates. */
+@media (prefers-reduced-motion: reduce) {
+
+    .animate-modal-panel,
+    .animate-modal-backdrop {
+        animation-duration: 0.01ms;
+        animation-iteration-count: 1;
+    }
+
+    .animate-skeleton-pulse {
+        animation: none;
+    }
+}

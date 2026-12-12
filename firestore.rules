@@ -1,0 +1,141 @@
+rules_version = '2';
+
+// ─────────────────────────────────────────────────────────────────────────────
+// IMPORTANT STRUCTURAL FIX (and a correction to the earlier audit):
+//
+// Firestore rules are ADDITIVE — if ANY matching rule allows an operation, it
+// is allowed. The old file had a broad rule:
+//     match /users/{userId}/{document=**} { allow read, write: if owner }
+// which ALSO matched settings/preferences and usage/ai. So:
+//   • the settings validation block never actually blocked anything
+//     (writing debtStrategy: 'hybrid' was allowed by the broad rule), and
+//   • usage/ai `allow write: if false` was meaningless — any user could
+//     overwrite their own AI rate-limit counter and bypass the 10/day cap.
+//
+// This version restructures so the carve-outs are real: the broad rule
+// explicitly EXCLUDES 'settings' and 'usage', which are then governed only by
+// their specific blocks below.
+// ─────────────────────────────────────────────────────────────────────────────
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isOwner(userId) {
+      return request.auth != null && request.auth.uid == userId;
+    }
+
+    // BL-O218: match FinanceContext.isMonthLocked, including status precedence.
+    function closureIsOpen(closure) {
+      let status = closure.get('status', '');
+      return status != null && status != ''
+        ? status != 'finalized' : closure.get('isClosed', false) != true;
+    }
+
+    function transactionMonthIsOpen(userId, row) {
+      let date = row.get('date', '');
+      // Older undated rows have no month to lock. Dated rows must identify one.
+      let parts = date is string ? date.split('-') : [];
+      let month = parts.size() >= 2 ? parts[0] + '-' + parts[1] : '';
+      return date == '' || (date is string && date.matches('[0-9]{4}-[0-9]{2}(-[0-9]{2})?')
+        && monthIsOpen(userId, month));
+    }
+
+    function monthIsOpen(userId, month) {
+      // Include a closure changed in this same atomic write.
+      let closure = getAfter(/databases/$(database)/documents/users/$(userId)/monthlyClosures/$(month));
+      return closure == null || closureIsOpen(closure.data);
+    }
+
+    // Default deny.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    match /users/{userId} {
+
+      // The user root document itself (rarely written by the client).
+      allow read: if isOwner(userId);
+      allow write: if isOwner(userId);
+
+      // ── AI usage counters: server-only (Admin SDK bypasses rules) ────────
+      match /usage/{docId} {
+        allow read: if isOwner(userId);
+        allow write: if false;
+      }
+
+      // ── Settings: single consolidated document, with field validation ───
+      match /settings/preferences {
+        allow read: if isOwner(userId);
+
+        // Delete must be granted separately. `allow write` covers create,
+        // update AND delete, but on a delete `request.resource` is null — so
+        // the validation expression below evaluates false and denies it. That
+        // silently broke the "delete all my data" step in Settings.tsx, which
+        // deletes this document. Covered by tests/firestore.rules.test.mjs.
+        allow delete: if isOwner(userId);
+
+        allow write: if isOwner(userId)
+          && (!request.resource.data.keys().hasAny(['budgetStrategy'])
+              || request.resource.data.budgetStrategy is string)
+          // FIX: 'hybrid' is a legal strategy in the app; the old list
+          // omitted it.
+          && (!request.resource.data.keys().hasAny(['debtStrategy'])
+              || request.resource.data.debtStrategy in ['snowball', 'avalanche', 'hybrid'])
+          && (!request.resource.data.keys().hasAny(['budgetActive'])
+              || request.resource.data.budgetActive is bool)
+          && (!request.resource.data.keys().hasAny(['onboardingCompleted'])
+              || request.resource.data.onboardingCompleted is bool)
+          && (!request.resource.data.keys().hasAny(['theme'])
+              || request.resource.data.theme in ['light', 'dark'])
+          && (!request.resource.data.keys().hasAny(['currency'])
+              || request.resource.data.currency is string)
+          && (!request.resource.data.keys().hasAny(['emailNotifications'])
+              || request.resource.data.emailNotifications is bool);
+      }
+
+      // Legacy doc — keep readable/writable ONLY during the migration window,
+      // then delete this block once scripts/migrate-settings.mjs has run.
+      match /settings/userPreferences {
+        allow read, write: if isOwner(userId);
+      }
+
+      // Ordinary finance documents are direct children. A recursive write
+      // grant here would bypass BNPL ownership checks, including plans placed
+      // under arbitrary collections and exposed by the collection-group read.
+      match /{collection}/{documentId} {
+        allow read, write: if isOwner(userId)
+          && collection != 'usage'
+          && collection != 'settings'
+          && collection != 'bnpl_plans'
+          && collection != '_paymentState'
+          && (collection != 'transactions' || request.method in ['get', 'list']
+              || ((!exists(/databases/$(database)/documents/_accountLifecycle/$(userId))
+                   || get(/databases/$(database)/documents/_accountLifecycle/$(userId)).data.clearing != true)
+                  && (request.method == 'delete' || !request.resource.data.keys().hasAny(['_isRestore']))
+                  && (request.method == 'create' || transactionMonthIsOpen(userId, resource.data))
+                  && (request.method == 'delete' || transactionMonthIsOpen(userId, request.resource.data))));
+      }
+
+      match /debts/{debtId}/bnpl_plans/{planId} {
+        allow read, delete: if isOwner(userId);
+        allow create: if isOwner(userId)
+          && request.resource.data.userId == userId;
+        allow update: if isOwner(userId)
+          && resource.data.userId == userId
+          && request.resource.data.userId == resource.data.userId;
+      }
+    }
+
+    // ── Collection-group read for BNPL plans ────────────────────────────────
+    // The dashboard subscribes to collectionGroup('bnpl_plans') filtered by
+    // userId. Path-based rules can't authorize collection-group queries, so
+    // without this block the query is always denied and the dashboard shows
+    // no BNPL data even with the composite index in place. The client query's
+    // where('userId','==',uid) filter satisfies the condition below.
+    // Writes still go only through the owner-scoped rule above.
+    match /{path=**}/bnpl_plans/{planId} {
+      allow read: if request.auth != null
+        && resource.data.userId == request.auth.uid;
+    }
+  }
+}

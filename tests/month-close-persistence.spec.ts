@@ -1,0 +1,126 @@
+import { test, expect, Page } from '@playwright/test';
+import { signUp } from './helpers/bnpl';
+import { financeEmulator } from './helpers/finance-emulator';
+
+test('wizard balance correction refuses stale balances and commits one audit with credit after retry', async ({ page, request }) => {
+    test.setTimeout(90000);
+    await signUp(page, 'month-correction'); const data = await financeEmulator(page, request);
+    await data.set('accounts/cash', { name: 'Cash', type: 'checking', balance: 1000 });
+    const card = { id: 'card', name: 'Closing card', type: 'credit_card', balance: 100, minPayment: 25, rate: 0 };
+    await data.set('debts/card', card);
+    await page.goto('/#/planning'); await page.getByRole('button', { name: /Close Month|Prepare Month End/ }).click();
+    await page.getByRole('button', { name: /Next: Income Audit/ }).click(); await page.getByRole('button', { name: /Next: Check Cards/ }).click();
+    await page.getByRole('button', { name: /Adjust/, exact: false }).click();
+    await page.locator('input[type=number]').fill('-50');
+    await data.set('debts/card', { ...card, balance: 125, rate: 7 });
+    await page.getByRole('button', { name: 'check', exact: true }).click();
+    await expect(page.getByText(/balance changed/i)).toBeVisible();
+    expect((await data.get('debts/card')).balance).toBe(125);
+    expect(await data.list('transactions')).toHaveLength(0);
+    await page.getByRole('button', { name: 'Cancel balance correction', exact: true }).click();
+    await page.getByRole('button', { name: /Adjust/, exact: false }).click();
+    await page.locator('input[type=number]').fill('-50');
+    await data.blockTransactionWrites(true);
+    await page.getByRole('button', { name: 'check', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'check', exact: true })).toBeEnabled();
+    expect((await data.get('debts/card')).balance).toBe(125);
+    expect(await data.list('transactions')).toHaveLength(0);
+    await data.blockTransactionWrites(false);
+    await page.getByRole('button', { name: 'check', exact: true }).click();
+    await expect.poll(async () => (await data.get('debts/card')).balance).toBe(-50);
+    const rows = await data.list('transactions'); expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ type: 'transfer', amount: 175 }); expect(rows[0].linkedDebtId).toBeUndefined();
+    expect((await data.get('debts/card')).rate).toBe(7);
+    await page.reload(); expect((await data.get('debts/card')).balance).toBe(-50);
+    expect((await data.get('accounts/cash')).balance).toBe(1000);
+    expect(await data.list('debtCorrectionCommands')).toHaveLength(1);
+});
+
+async function prepare(page: Page, action: 'goal' | 'rollover' = 'goal') {
+    await page.goto('/#/planning');
+    await page.getByRole('button', { name: /Close Month|Prepare Month End|Resume Month End/, exact: false }).click();
+    for (const name of ['Next: Income Audit', 'Next: Check Cards', 'Next: Financial Health']) await page.getByRole('button', { name, exact: false }).click();
+    await page.getByRole('button', { name: action === 'goal' ? /Save to Sinking Fund/ : /Rollover Surplus/ }).click();
+    if (action === 'goal') await page.locator('select').filter({ has: page.locator('option[value="goal"]') }).selectOption('goal');
+    await page.getByRole('button', { name: /Next: Prepare Budgets/ }).click();
+    await page.getByRole('button', { name: /Create & Review/ }).click();
+    await expect(page.getByRole('button', { name: /Confirm & Close Month/ })).toBeVisible();
+}
+
+test('two-tab month close earmarks once and reclose preserves cash through reload', async ({ page, context, request }) => {
+    test.setTimeout(90000); page.setDefaultTimeout(10000);
+    await signUp(page, 'month-goal'); const data = await financeEmulator(page, request);
+    const month = new Date().toLocaleDateString('en-CA').slice(0, 7);
+    await data.set('accounts/cash', { id: 'cash', name: 'Cash', type: 'checking', balance: 1000 });
+    await data.set('goals/goal', { id: 'goal', name: 'Closing goal', targetAmount: 1000, savedAmount: 100, type: 'short-term' });
+    await data.set('budgets/month-budget', { id: 'month-budget', month, category: 'Food', limit: 50, spent: 0 });
+    await prepare(page);
+    const other = await context.newPage(); await prepare(other);
+    await Promise.all([page, other].map(tab => tab.getByRole('button', { name: /Confirm & Close Month/ }).click()));
+    await expect.poll(async () => (await data.get(`monthlyClosures/${month}`))?.status).toBe('finalized');
+    await expect.poll(async () => (await data.get('goals/goal')).savedAmount).toBe(150);
+    expect(await data.list('transactions')).toHaveLength(0);
+    expect((await data.get('accounts/cash')).balance).toBe(1000);
+    await other.close(); await page.goto('/#/planning'); await page.reload();
+    await page.getByRole('button', { name: /Review Closed Month/ }).click();
+    await page.getByRole('button', { name: /Reopen Month/ }).click();
+    await expect(page.getByRole('button', { name: /Resume Month End/ })).toBeVisible();
+    await data.set('budgets/month-budget', { id: 'month-budget', month, category: 'Food', limit: 75, spent: 0 });
+    await data.set('goals/goal', { id: 'goal', name: 'Closing goal', targetAmount: 1000, savedAmount: 175, type: 'short-term' });
+    await prepare(page);
+    await page.getByRole('button', { name: /Confirm & Close Month/ }).click();
+    await expect.poll(async () => (await data.get(`monthlyClosures/${month}`)).status).toBe('finalized');
+    expect((await data.get('goals/goal')).savedAmount).toBe(200);
+    expect(await data.list('transactions')).toHaveLength(0);
+    await page.reload(); expect((await data.get('accounts/cash')).balance).toBe(1000);
+});
+
+test('refused month close keeps its form and retries one carry allowance without income', async ({ page, context, request }) => {
+    test.setTimeout(90000); page.setDefaultTimeout(10000);
+    await signUp(page, 'month-carry'); const data = await financeEmulator(page, request);
+    const now = new Date(); const month = now.toLocaleDateString('en-CA').slice(0, 7);
+    const next = new Date(now.getFullYear(), now.getMonth() + 1, 1).toLocaleDateString('en-CA').slice(0, 7);
+    await data.set('accounts/cash', { id: 'cash', name: 'Cash', type: 'checking', balance: 1000 });
+    await data.set('budgets/month-budget', { id: 'month-budget', month, category: 'Food', limit: 50, spent: 0 });
+    await prepare(page, 'rollover');
+    await context.setOffline(true);
+    await page.getByRole('button', { name: /Confirm & Close Month/ }).click();
+    await expect(page.getByRole('button', { name: /Confirm & Close Month/ })).toBeEnabled({ timeout: 20000 });
+    expect((await data.get(`monthlyClosures/${month}`))?.status).not.toBe('finalized');
+    expect(await data.list('transactions')).toHaveLength(0);
+    await context.setOffline(false);
+    await page.getByRole('button', { name: /Confirm & Close Month/ }).click();
+    await expect.poll(async () => (await data.get(`monthlyClosures/${month}`))?.carryAmount).toBe(50);
+    await expect(page).toHaveURL(new RegExp(`month=${next}`));
+    await page.reload();
+    expect(await data.list('transactions')).toHaveLength(0);
+    expect((await data.get('accounts/cash')).balance).toBe(1000);
+    expect((await data.list('budgets')).filter(row => row.month === next)).toHaveLength(1);
+    expect(await data.list('monthCloseCommands')).toHaveLength(1);
+    await data.set('transactions/legacy-carry', { id: 'legacy-carry', type: 'income', amount: 50, date: `${next}-01`, category: 'Rollover Surplus', description: 'Surplus from prior month' });
+    await page.reload();
+    await expect(page.getByText('Total Income', { exact: true }).locator('..').getByRole('heading')).toHaveText('$50.00');
+});
+
+test('wizard card payment preserves overpayment credit and reverses through its one linked row', async ({ page, request }) => {
+    test.setTimeout(60000);
+    await signUp(page, 'month-card'); const data = await financeEmulator(page, request);
+    await data.set('accounts/cash', { id: 'cash', name: 'Cash', type: 'checking', balance: 1000 });
+    await data.set('debts/card', { id: 'card', name: 'Closing card', type: 'credit_card', balance: 100, minPayment: 25, rate: 0 });
+    await page.goto('/#/planning'); await page.getByRole('button', { name: /Close Month|Prepare Month End/ }).click();
+    await page.getByRole('button', { name: /Next: Income Audit/ }).click(); await page.getByRole('button', { name: /Next: Check Cards/ }).click();
+    await page.getByRole('button', { name: 'payments Pay', exact: true }).click();
+    await page.locator('select').filter({ has: page.locator('option[value="cash"]') }).selectOption('cash');
+    await page.locator('input[type=number]').fill('150');
+    await page.getByRole('button', { name: 'Pay', exact: true }).click();
+    await expect.poll(async () => (await data.get('debts/card')).balance).toBe(-50);
+    await expect.poll(async () => (await data.get('accounts/cash')).balance).toBe(850);
+    const rows = await data.list('transactions'); expect(rows).toHaveLength(1); expect(rows[0]).toMatchObject({ linkedDebtId: 'card', amount: 150 });
+    await page.reload(); expect((await data.get('debts/card')).balance).toBe(-50);
+    await page.goto('/#/expenses');
+    await page.getByText(rows[0].description, { exact: true }).locator('../..').getByRole('button').first().click();
+    page.once('dialog', dialog => dialog.accept());
+    await page.getByRole('button', { name: 'Delete', exact: true }).click();
+    await expect.poll(async () => [(await data.get('debts/card')).balance, (await data.get('accounts/cash')).balance]).toEqual([100, 1000]);
+    await page.reload(); expect(await data.list('transactions')).toHaveLength(0);
+});
