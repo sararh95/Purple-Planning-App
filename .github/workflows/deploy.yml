@@ -111,6 +111,7 @@ jobs:
           api="$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs"
           while (( SECONDS < deadline )); do
             remaining=$((deadline - SECONDS))
+            (( remaining > 0 )) || refuse
             response=$(curl --fail --silent --max-time "$remaining" --get \
               --header "Authorization: Bearer $GH_TOKEN" \
               --header "Accept: application/vnd.github+json" \
@@ -135,7 +136,7 @@ jobs:
             (( remaining > 0 )) || refuse
             case "$status" in
               completed) [[ "$conclusion" == success ]] || refuse; exit 0 ;;
-              ''|queued|in_progress) sleep "$((remaining < 30 ? remaining : 30))" || refuse ;;
+              ''|queued|in_progress|requested|pending|waiting) sleep "$((remaining < 30 ? remaining : 30))" || refuse ;;
               *) refuse ;;
             esac
           done

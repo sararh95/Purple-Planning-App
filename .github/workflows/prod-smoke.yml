@@ -66,8 +66,8 @@ jobs:
             fi
           }
           probe 'bnpl_plans collection-group index' \
-            'https://firestore.googleapis.com/v1/projects/purple-planning/databases/(default)/collectionGroups/bnpl_plans/indexes' \
-            '.indexes | type == "array" and any(.[]; .queryScope == "COLLECTION_GROUP" and .state == "READY")'
+            'https://firestore.googleapis.com/v1/projects/purple-planning/databases/(default)/collectionGroups/bnpl_plans/fields/userId' \
+            '.indexConfig.indexes | type == "array" and any(.[]; .queryScope == "COLLECTION_GROUP" and .state == "READY")'
           probe 'web app registered' 'https://firebase.googleapis.com/v1beta1/projects/purple-planning/webApps?pageSize=1' \
             '.apps | type == "array" and length > 0'
           exit "$failed"
