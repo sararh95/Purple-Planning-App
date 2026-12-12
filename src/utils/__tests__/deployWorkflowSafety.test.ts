@@ -6,6 +6,8 @@ import { expect, it } from 'vitest';
 
 const modes = ['check', 'export', 'baseline-dry-run', 'baseline-apply', 'deploy'];
 const targets = ['everything', 'functions-only', 'hosting-only', 'rules-and-indexes-only'];
+const refs = ['refs/heads/main', 'refs/heads/other', 'refs/tags/main'];
+const confirmations = ['', 'deploy', 'baseline', 'DEPLOY', 'BASELINE', ' deploy', 'baseline ', 'deploy\n'];
 const contactGuard = 'Refuse a hosting deploy without a contact email';
 const refGuard = 'Refuse a run off main';
 const confirmGuard = 'Refuse an unconfirmed write';
@@ -21,6 +23,8 @@ const contactRefusal = 'CONTACT_EMAIL secret is empty: add it before deploying t
 const refRefusal = 'Deploy workflow runs only from main';
 const confirmRefusal = 'Type the exact confirmation for this mode';
 const ciRefusal = 'Deploy only a commit whose main CI passed';
+const guardSteps = { contact: contactGuard, ref: refGuard, confirm: confirmGuard, ci: ciGuard };
+type GuardCase = { label: string; setup: string; checks: Array<[keyof typeof guardSteps, string]> };
 const action = {
     checkout: 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7',
     node: 'actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6',
@@ -59,6 +63,11 @@ function block(workflow: string, name: string): string[] {
     return body.split('\n').filter(line => /^ {2}\S/.test(line));
 }
 
+const deploy = readWorkflow('deploy');
+const deployJob = job(deploy, 'deploy');
+const deploySteps = steps(deployJob);
+const indexOf = (name: string) => deploySteps.findIndex(step => step.startsWith(`name: ${name}\n`));
+const named = (name: string) => deploySteps[indexOf(name)] ?? '';
 const shellQuote = (value: string) => `'${value.replaceAll("'", "'\"'\"'")}'`;
 
 // Input to the jq stub represents only JSON decoding. The real guard still
@@ -145,7 +154,7 @@ expect_guard() {
 }
 `;
 
-function checkGuards(guards: string[], check: (label: string, passed: boolean) => void) {
+function checkGuards(cases: GuardCase[]) {
     const directory = mkdtempSync(join(tmpdir(), 'deploy-guards-'));
     const files: string[] = [];
     function fixture(name: string, contents: string) {
@@ -155,48 +164,25 @@ function checkGuards(guards: string[], check: (label: string, passed: boolean) =
     }
     try {
         fixture('guard-output', '');
-        const [contact, ref, confirm, ci] = guards.map((body, index) => fixture(`guard-${index}`, body || 'exit 98'));
-        const confirmations = ['', 'deploy', 'baseline', 'DEPLOY', 'BASELINE', ' deploy', 'baseline ', 'deploy\n'];
-        const eventFiles = confirmations.map((value, n) => fixture(`event-${n}.json`, `${JSON.stringify({ inputs: { confirm: value } })}\n`));
-        const labels = new Set<string>();
-        const cases: string[] = [];
-        function addCase(label: string, setup: string, checks: Array<[string, string]>) {
-            labels.add(label);
-            const commands = checks.map(([file, refusal]) => `expect_guard ${file} ${refusal ? 1 : 0} ${shellQuote(refusal)}`);
-            cases.push(`${setup}\npassed=1\n${commands.map(command => `${command} || passed=0`).join('\n')}\nprintf '%s %s\\n' "$passed" ${shellQuote(label)}`);
+        for (const [guard, name] of Object.entries(guardSteps)) {
+            fixture(`guard-${guard}`, script(named(name)) || 'exit 98');
         }
-        for (const mode of modes) {
-            for (const target of targets) {
-                for (const branch of ['refs/heads/main', 'refs/heads/other', 'refs/tags/main']) {
-                    for (const [n, value] of confirmations.entries()) {
-                        const writes = mode === 'deploy' || mode === 'baseline-apply';
-                        const contactNeeded = mode === 'deploy' && ['everything', 'hosting-only'].includes(target);
-                        const checks: Array<[string, string]> = [[ref, branch === 'refs/heads/main' ? '' : refRefusal]];
-                        if (contactNeeded) checks.push([contact, '']);
-                        if (writes) checks.push([confirm, value === (mode === 'deploy' ? 'deploy' : 'baseline') ? '' : confirmRefusal]);
-                        if (writes || mode === 'export') checks.push([ci, '']);
-                        addCase(`guards ${mode}/${target}/${branch}/confirm #${n}`,
-                            `CONTACT_EMAIL=owner@example.invalid; GITHUB_REF=${shellQuote(branch)}; MODE=${mode}; GITHUB_EVENT_PATH=${eventFiles[n]}; fixture=success; SECONDS=0`, checks);
-                    }
-                }
-            }
+        for (const [n, value] of confirmations.entries()) {
+            fixture(`event-${n}.json`, `${JSON.stringify({ inputs: { confirm: value } })}\n`);
         }
-        addCase('hosting guard refuses an empty contact address', 'CONTACT_EMAIL=', [[contact, contactRefusal]]);
-        for (const [name, accepts] of [
-            ['wrong-workflow', false], ['pull-request', false], ['wrong-sha', false], ['wrong-branch', false],
-            ['newer-failure', false], ['failed-rerun', false], ['none-then-success', true],
-            ['queued-then-success', true], ['running-then-success', true], ['queued-timeout', false],
-            ['api-error', false], ['success', true],
-        ] as const) {
-            addCase(`main CI guard fixture ${name}`, `fixture=${name}; poll=0; SECONDS=0`, [[ci, accepts ? '' : ciRefusal]]);
-        }
-        const harness = fixture('harness', `${shellHarness}\n${cases.join('\n')}\n`);
+        const commands = cases.map(({ label, setup, checks }) => {
+            const guards = checks.map(([guard, refusal]) =>
+                `expect_guard guard-${guard} ${refusal ? 1 : 0} ${shellQuote(refusal)} || passed=0`);
+            return `${setup}\npassed=1\n${guards.join('\n')}\nprintf '%s %s\\n' "$passed" ${shellQuote(label)}`;
+        });
+        const harness = fixture('harness', `${shellHarness}\n${commands.join('\n')}\n`);
         const result = spawnSync('bash', ['--noprofile', '--norc', '-c',
             'exec env -i HOME="$PWD" TMP="$PWD" PATH="$PWD" "$BASH" --noprofile --norc "$1"', 'bash', harness],
         { cwd: directory, encoding: 'utf8', env: { PATH: process.env.PATH ?? '', SystemRoot: process.env.SystemRoot ?? '' } });
         const passed = new Set(result.stdout?.split('\n').filter(line => line.startsWith('1 ')).map(line => line.slice(2)));
-        check('isolated Bash harness completed', result.status === 0 && result.stderr === '');
-        for (const label of labels) check(label, passed.has(label));
+        for (const { label } of cases) console.info(`${passed.has(label) ? 'PASS' : 'FAIL'} ${label}`);
+        expect({ status: result.status, stderr: result.stderr }).toEqual({ status: 0, stderr: '' });
+        expect(cases.filter(({ label }) => !passed.has(label)).map(({ label }) => label)).toEqual([]);
     } finally {
         for (const file of files) unlinkSync(join(directory, file));
         rmdirSync(directory);
@@ -204,14 +190,9 @@ function checkGuards(guards: string[], check: (label: string, passed: boolean) =
 }
 
 it('keeps the production workflows gated and baseline diagnostics private', () => {
-    const deploy = readWorkflow('deploy');
     const smoke = readWorkflow('prod-smoke');
-    const deployJob = job(deploy, 'deploy');
-    const deploySteps = steps(deployJob);
     const smokeJob = job(smoke, 'smoke');
     const configJob = job(smoke, 'config');
-    const indexOf = (name: string) => deploySteps.findIndex(step => step.startsWith(`name: ${name}\n`));
-    const named = (name: string) => deploySteps[indexOf(name)] ?? '';
     const uses = (workflow: string) => [...workflow.matchAll(/^\s+(?:- )?uses: ([^\n]+)$/gm)].map(match => match[1]).sort();
     const pinned = (workflow: string, expected: string[]) => uses(workflow).join('\n') === expected.sort().join('\n');
     const failures: string[] = [];
@@ -256,6 +237,38 @@ it('keeps the production workflows gated and baseline diagnostics private', () =
         && deploySteps[functionsDeploy - 1].startsWith(`name: ${deletionGate}\n`)
         && deploySteps[functionsDeploy - 2].match(/^ {8}if: (.+)$/m)?.[1] === functionCondition
         && deploySteps[functionsDeploy - 1].match(/^ {8}if: (.+)$/m)?.[1] === functionCondition);
-    checkGuards([contactGuard, refGuard, confirmGuard, ciGuard].map(name => script(named(name))), check);
     expect(failures).toEqual([]);
+});
+
+// Every mode, target and ref still exercises all eight confirmations. One
+// Bash batch per combination keeps each test within the default test timeout.
+const matrix = modes.flatMap(mode => targets.flatMap(target => refs.map(ref => ({ mode, target, ref }))));
+it.each(matrix)('checks deploy guards for $mode/$target/$ref', ({ mode, target, ref }) => {
+    const writes = mode === 'deploy' || mode === 'baseline-apply';
+    const contactNeeded = mode === 'deploy' && ['everything', 'hosting-only'].includes(target);
+    const cases = confirmations.map((value, n): GuardCase => {
+        const checks: GuardCase['checks'] = [['ref', ref === 'refs/heads/main' ? '' : refRefusal]];
+        if (contactNeeded) checks.push(['contact', '']);
+        if (writes) checks.push(['confirm', value === (mode === 'deploy' ? 'deploy' : 'baseline') ? '' : confirmRefusal]);
+        if (writes || mode === 'export') checks.push(['ci', '']);
+        return {
+            label: `guards ${mode}/${target}/${ref}/confirm #${n}`,
+            setup: `CONTACT_EMAIL=owner@example.invalid; GITHUB_REF=${shellQuote(ref)}; MODE=${mode}; GITHUB_EVENT_PATH=event-${n}.json; fixture=success; SECONDS=0`,
+            checks,
+        };
+    });
+    checkGuards(cases);
+});
+
+it('refuses a hosting deploy with an empty contact address', () => {
+    checkGuards([{ label: 'hosting guard refuses an empty contact address', setup: 'CONTACT_EMAIL=', checks: [['contact', contactRefusal]] }]);
+});
+
+it.each([
+    ['wrong-workflow', false], ['pull-request', false], ['wrong-sha', false], ['wrong-branch', false],
+    ['newer-failure', false], ['failed-rerun', false], ['none-then-success', true],
+    ['queued-then-success', true], ['running-then-success', true], ['queued-timeout', false],
+    ['api-error', false], ['success', true],
+] as const)('checks main CI guard fixture %s', (name, accepts) => {
+    checkGuards([{ label: `main CI guard fixture ${name}`, setup: `fixture=${name}; poll=0; SECONDS=0`, checks: [['ci', accepts ? '' : ciRefusal]] }]);
 });
