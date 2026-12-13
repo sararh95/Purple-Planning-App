@@ -1,5 +1,6 @@
 import { test, expect, Page } from '@playwright/test';
-import type { Account } from '../src/types';
+import type { Account, Transaction } from '../src/types';
+import { chargeContribution } from '../functions/src/transactionContributions';
 
 const collections = ['transactions', 'goals', 'budgets', 'accounts', 'subscriptions', 'debts', 'incomeSources', 'sinkingFunds', 'loanAllocations', 'monthlyClosures', 'settings/preferences', 'bnpl_plans'];
 async function openHarness(page: Page, mode = '') {
@@ -851,11 +852,126 @@ test('copy last month waits and does not claim success after refusal', async ({ 
 });
 
 
+const recurringDue = '2026-11-12';
+const recurringBill = {
+    id: 'stream', name: 'Stream', cost: 20, category: 'Entertainment', usage: 'Medium',
+    renewalDate: recurringDue, startDate: recurringDue, frequency: 'Monthly', autoPayEnabled: true
+};
+const recurringChecking: Account = { id: 'checking', name: 'Checking', type: 'checking', balance: 100 };
+const recurringCard = { id: 'card', type: 'credit_card', name: 'Credit card', balance: 0, rate: 0, minPayment: 0 };
+
+async function openRecurringHarness(page: Page, mode: string, rows: Record<string, any[]> = {}) {
+    await page.clock.setFixedTime(new Date(2026, 10, 13, 12));
+    await openHarness(page, mode);
+    await switchUser(page, 'alice');
+    await load(page, 'alice', { accounts: [recurringChecking], debts: [recurringCard], subscriptions: [recurringBill], ...rows });
+}
+
+async function recurringRows(page: Page): Promise<Transaction[]> {
+    return page.evaluate(() => {
+        const store = (window as any).firestoreHarness;
+        const paths = new Set<string>(store.writes.filter((write: { path: string }) => write.path.startsWith('users/alice/transactions/'))
+            .map((write: { path: string }) => write.path));
+        return [...paths].map(path => store.record(path));
+    });
+}
+
+test('G7 auto-pay payer choices start blank and Checking pays only the chosen occurrence', async ({ page }) => {
+    await openRecurringHarness(page, 'recurring-modal', {
+        accounts: [recurringChecking, { id: 'savings', name: 'Savings', type: 'savings', balance: 25 }],
+        debts: [recurringCard, { ...recurringCard, id: 'loan', name: 'Loan', type: 'loan' },
+            { ...recurringCard, id: 'bnpl', name: 'Pay Later', type: 'bnpl' }],
+        subscriptions: [{ ...recurringBill, frequency: 'Weekly', startDate: '2026-11-05', renewalDate: '2026-11-05' },
+            { ...recurringBill, id: 'other', name: 'Other bill' }]
+    });
+    const dialog = page.getByRole('dialog', { name: 'Recurring Bills Detected' });
+    const streamDue = dialog.getByText(/Due on Nov 12.*\$20\.00/).first().locator('xpath=ancestor::div[.//button][1]');
+    const confirm = streamDue.getByRole('button', { name: 'Yes, I Paid It' });
+    await expect(confirm).toBeVisible();
+    const pickers = dialog.getByRole('combobox', { name: 'Paid From' });
+    const picker = streamDue.getByRole('combobox', { name: 'Paid From' });
+    const options = await picker.locator('option').allTextContents();
+    expect.soft(await pickers.count()).toBe(3);
+    expect.soft(options).toEqual(expect.arrayContaining(['Checking ($100.00)', 'Savings ($25.00)', 'Credit card (Credit)']));
+    expect.soft(options.join(' ')).not.toMatch(/No Account Linked|Loan|Pay Later/);
+    expect.soft(await confirm.isDisabled()).toBe(true);
+    await confirm.dispatchEvent('click');
+    const blankRows = await recurringRows(page);
+    expect.soft(blankRows).toHaveLength(0);
+    if (options.length && !blankRows.length) {
+        expect.soft(await pickers.evaluateAll(selects => selects.map(select => (select as HTMLSelectElement).value))).toEqual(['', '', '']);
+        await picker.selectOption('account:checking');
+        expect.soft(await pickers.evaluateAll(selects => selects.map(select => (select as HTMLSelectElement).value))).toEqual(['', 'account:checking', '']);
+        await confirm.click();
+    }
+    const rows = await recurringRows(page);
+    console.log(`G7 Checking options=${JSON.stringify(options)} blankWrites=${blankRows.length} rows=${JSON.stringify(rows)}`);
+    expect.soft(rows).toHaveLength(1);
+    expect.soft(rows[0]).toMatchObject({ id: `subscription_stream_${recurringDue}`, type: 'expense', amount: 20,
+        sourceAccountId: 'checking', linkedSubscriptionId: 'stream', linkedSubscriptionDate: recurringDue });
+    expect.soft(rows[0]).not.toHaveProperty('sourceDebtId');
+});
+
+test('G7 auto-pay payer can charge a credit card', async ({ page }) => {
+    await openRecurringHarness(page, 'recurring-modal');
+    const confirm = page.getByRole('button', { name: 'Yes, I Paid It' });
+    await expect(confirm).toBeVisible();
+    const picker = page.getByRole('combobox', { name: 'Paid From' });
+    if (await picker.count()) await picker.selectOption('debt:card');
+    await confirm.click();
+    const rows = await recurringRows(page);
+    console.log(`G7 credit card rows=${JSON.stringify(rows)}`);
+    expect.soft(rows).toHaveLength(1);
+    expect.soft(rows[0]).toMatchObject({ id: `subscription_stream_${recurringDue}`, type: 'expense', amount: 20,
+        sourceDebtId: 'card', linkedSubscriptionId: 'stream', linkedSubscriptionDate: recurringDue });
+    expect.soft(rows[0]).not.toHaveProperty('sourceAccountId');
+});
+
+test('G7 auto-pay payer uses one source after concurrent confirmations with different payers', async ({ page }) => {
+    await openRecurringHarness(page, 'recurring-retry&secondPayer=card');
+    await expect.poll(async () => (await state(page)).recurring.length).toBe(1);
+    await page.getByRole('button', { name: 'Confirm recurring twice' }).click();
+    await expect(page.getByTestId('recurring-result')).toHaveText('complete');
+    // The harness applies top-level merges and field deletions to its stored row.
+    const rows = await recurringRows(page);
+    const row = rows[0];
+    const payerFields = Object.keys(row ?? {}).filter(key => key === 'sourceAccountId' || key === 'sourceDebtId');
+    const checkingDebit = row?.sourceAccountId === 'checking' ? chargeContribution(row) : 0;
+    const cardCharge = row?.sourceDebtId === 'card' ? chargeContribution(row) : 0;
+    console.log(`G7 concurrent rows=${rows.length} payerFields=${JSON.stringify(payerFields)} checkingDebit=${checkingDebit} cardCharge=${cardCharge}`);
+    expect.soft(rows).toHaveLength(1);
+    expect.soft(row).toMatchObject({ id: `subscription_stream_${recurringDue}`, type: 'expense', amount: 20,
+        linkedSubscriptionId: 'stream', linkedSubscriptionDate: recurringDue });
+    expect.soft(payerFields).toHaveLength(1);
+    expect.soft([[20, 0], [0, 20]]).toContainEqual([checkingDebit, cardCharge]);
+});
+
+for (const legacy of [false, true]) {
+    test(`G7 auto-pay payer keeps one top-up for a ${legacy ? 'legacy name-matched' : 'linked'} payment`, async ({ page }) => {
+        const partial = { id: 'partial', description: 'Stream', category: 'Entertainment', type: 'expense', amount: legacy ? 12 : 8, date: recurringDue,
+            ...(legacy ? {} : { linkedSubscriptionId: 'stream', linkedSubscriptionDate: recurringDue }) };
+        const remaining = recurringBill.cost - partial.amount;
+        await openRecurringHarness(page, 'recurring-retry', { transactions: [partial] });
+        await expect.poll(async () => (await state(page)).recurring[0]?.remaining).toBe(remaining);
+        await page.getByRole('button', { name: 'Confirm recurring twice' }).click();
+        await expect(page.getByTestId('recurring-result')).toHaveText('complete');
+        const original: Transaction = await page.evaluate(() => (window as any).firestoreHarness.record('users/alice/transactions/partial'));
+        const topUps = (await recurringRows(page)).filter(row => row.id !== 'partial');
+        console.log(`G7 ${legacy ? 'legacy' : 'linked'} original=${JSON.stringify(original)} topUps=${JSON.stringify(topUps)}`);
+        expect.soft(original).toMatchObject({ ...partial, linkedSubscriptionId: 'stream', linkedSubscriptionDate: recurringDue });
+        expect.soft(original).not.toHaveProperty('sourceAccountId');
+        expect.soft(original).not.toHaveProperty('sourceDebtId');
+        expect.soft(topUps).toHaveLength(1);
+        expect.soft(topUps[0]).toMatchObject({ amount: remaining, linkedSubscriptionId: 'stream', linkedSubscriptionDate: recurringDue, sourceAccountId: 'checking' });
+        expect.soft(topUps[0]).not.toHaveProperty('sourceDebtId');
+    });
+}
+
 test('repeated recurring confirmation records one remaining payment identity', async ({ page }) => {
     await openHarness(page, 'recurring-retry'); await switchUser(page, 'alice');
     const past = new Date(); past.setDate(past.getDate() - 1);
     const date = past.toLocaleDateString('en-CA');
-    await load(page, 'alice', { subscriptions: [{ id: 'stream', name: 'Renamed', cost: 20, category: 'Entertainment', usage: 'Medium', renewalDate: date, startDate: date, frequency: 'Monthly', autoPayEnabled: true }],
+    await load(page, 'alice', { accounts: [recurringChecking], subscriptions: [{ id: 'stream', name: 'Renamed', cost: 20, category: 'Entertainment', usage: 'Medium', renewalDate: date, startDate: date, frequency: 'Monthly', autoPayEnabled: true }],
         transactions: [{ id: 'partial', description: 'Old name', category: 'Entertainment', type: 'expense', amount: 8, date, linkedSubscriptionId: 'stream', linkedSubscriptionDate: date }] });
     await expect.poll(async () => (await state(page)).recurring.length).toBe(1);
     expect((await state(page)).recurring[0].remaining).toBe(12);
