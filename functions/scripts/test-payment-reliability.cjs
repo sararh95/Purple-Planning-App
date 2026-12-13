@@ -27,6 +27,41 @@ test('Firestore deployment endpoints retain the existing live trigger region', (
     assert.deepEqual(onBNPLPlanWrite.__endpoint.region, ['us-west2']);
 });
 
+test('BNPL plan write enables retries in its Firestore deployment endpoint', () => {
+    assert.equal(onBNPLPlanWrite.__endpoint.eventTrigger.retry, true);
+});
+
+test('BNPL plan write rejects when the recount transaction fails', async (t) => {
+    const failure = new Error('Synthetic BNPL recount failure');
+    t.mock.method(db, 'runTransaction', async () => {
+        throw failure;
+    });
+    const event = { params: { userId: 'bnpl-recount-failure', debtId: 'debt', planId: 'plan' } };
+
+    await assert.rejects(onBNPLPlanWrite.run(event), error => error === failure);
+});
+
+test('replaying the last BNPL plan delete leaves the provider balance and minimum at zero', async () => {
+    const f = await fixture('last-plan-delete', true);
+    const plan = f.debt.collection('bnpl_plans').doc('plan');
+    await plan.set({
+        userId: f.uid, merchant: 'Synthetic purchase', totalAmount: 500, remainingBalance: 500,
+        status: 'active', installments: [{ id: 'i1', amount: 100, dueDate: '2026-09-01', status: 'pending' }],
+    });
+    const { id, data } = await f.write(null, plan);
+    const event = { id, data, params: { userId: f.uid, debtId: f.debt.id, planId: plan.id } };
+    const before = (await f.debt.get()).data();
+    assert.equal(before.balance, 500);
+    assert.equal(before.minPayment, 100);
+
+    for (let delivery = 0; delivery < 2; delivery++) {
+        await onBNPLPlanWrite.run(event);
+        const { balance, minPayment } = (await f.debt.get()).data();
+        assert.equal(balance, 0);
+        assert.equal(minPayment, 0);
+    }
+});
+
 test('fixture cleanup safely ignores queued events and permits reuse of the fixture user', async () => {
     const f = await fixture('cleanup');
     const created = await f.write(f.row);
