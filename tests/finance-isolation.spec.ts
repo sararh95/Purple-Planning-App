@@ -1310,3 +1310,72 @@ test.describe('G6 Month End spending', () => {
         expect(net, 'Net Result after the card arrives').toBe('+$0.00');
     });
 });
+
+test.describe('G7b Add Expense Paid From', () => {
+    const payerOptions = ['-- No Account Linked --', 'Checking ($100.00)', 'Savings ($25.00)', 'Credit card (Credit)'];
+
+    async function openExpenseForm(page: Page, mode: 'subscription-expense' | 'expense') {
+        await openRecurringHarness(page, mode, {
+            accounts: [recurringChecking, { id: 'savings', name: 'Savings', type: 'savings', balance: 25 }]
+        });
+        const dialog = page.getByRole('dialog', { name: 'New Expense' });
+        if (mode === 'subscription-expense') {
+            await dialog.getByRole('button', { name: /Stream/ }).click();
+            await dialog.getByLabel('Bill occurrence').selectOption(recurringDue);
+        }
+        await dialog.getByPlaceholder('0.00', { exact: true }).fill('20');
+        return dialog;
+    }
+
+    async function choosePayer(dialog: ReturnType<Page['getByRole']>, value: string) {
+        const label = dialog.getByText('Paid From (Optional)', { exact: true });
+        expect(await label.count(), 'Paid From (Optional) label count').toBe(1);
+        await expect(label).toBeVisible();
+        const picker = dialog.getByRole('combobox').filter({ hasText: '-- No Account Linked --' });
+        expect(await picker.locator('option').allTextContents()).toEqual(payerOptions);
+        await picker.selectOption(value);
+    }
+
+    async function saveExpense(page: Page, dialog: ReturnType<Page['getByRole']>) {
+        await dialog.getByRole('button', { name: 'Add Expense', exact: true }).click();
+        await expect.poll(async () => (await recurringRows(page)).length).toBe(1);
+        const [row] = await recurringRows(page);
+        return row;
+    }
+
+    test.afterEach(({}, info) => {
+        console.log(`G7b ${info.title}: ${info.status}`);
+    });
+
+    test('Subscription offers the Expense payer options and saves Checking', async ({ page }) => {
+        const dialog = await openExpenseForm(page, 'subscription-expense');
+        await choosePayer(dialog, 'account:checking');
+        const row = await saveExpense(page, dialog);
+        expect(row).toMatchObject({ type: 'expense', amount: 20, linkedSubscriptionId: 'stream', linkedSubscriptionDate: recurringDue, sourceAccountId: 'checking' });
+        expect(row).not.toHaveProperty('sourceDebtId');
+    });
+
+    test('Subscription saves a credit card payer', async ({ page }) => {
+        const dialog = await openExpenseForm(page, 'subscription-expense');
+        await choosePayer(dialog, 'debt:card');
+        const row = await saveExpense(page, dialog);
+        expect(row).toMatchObject({ type: 'expense', amount: 20, linkedSubscriptionId: 'stream', linkedSubscriptionDate: recurringDue, sourceDebtId: 'card' });
+        expect(row).not.toHaveProperty('sourceAccountId');
+    });
+
+    test('Expense keeps its payer options and saves Checking', async ({ page }) => {
+        const dialog = await openExpenseForm(page, 'expense');
+        await choosePayer(dialog, 'account:checking');
+        const row = await saveExpense(page, dialog);
+        expect(row).toMatchObject({ type: 'expense', amount: 20, sourceAccountId: 'checking' });
+        expect(row).not.toHaveProperty('sourceDebtId');
+    });
+
+    test('Subscription still saves without a payer', async ({ page }) => {
+        const dialog = await openExpenseForm(page, 'subscription-expense');
+        const row = await saveExpense(page, dialog);
+        expect(row).toMatchObject({ type: 'expense', amount: 20, linkedSubscriptionId: 'stream', linkedSubscriptionDate: recurringDue });
+        expect(row).not.toHaveProperty('sourceAccountId');
+        expect(row).not.toHaveProperty('sourceDebtId');
+    });
+});

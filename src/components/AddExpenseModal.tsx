@@ -1008,7 +1008,7 @@ export const AddExpenseModal: React.FC<AddExpenseModalProps> = ({ onSave, onCanc
                     </div>}
 
                     {/* NEW: Payment Method Selection */}
-                    {(expenseType === 'general' || expenseType === 'income' || expenseType === 'debt') && (
+                    {(expenseType === 'general' || expenseType === 'income' || expenseType === 'debt' || expenseType === 'subscription') && (
                         <div>
                             <label className="block text-xs font-bold text-gray-500 dark:text-purple-300/80 uppercase tracking-wider mb-2">
                                 {expenseType === 'income' ? 'Deposit To (Optional)' : 'Paid From (Optional)'}
