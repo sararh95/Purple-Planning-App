@@ -220,7 +220,7 @@ test('CLI: dry run by default, and --apply refuses inside the quiet window', asy
 
 function stderrMatches(actual, expected) {
     // The standard trace hint belongs to the warning immediately above it.
-    const nodeWarning = /^\(node:\d+\) [^:\s]*Warning:[^\r\n]*(?:\r?\n|$)(?:\(Use `node --trace-warnings \.\.\.` to show where the warning was created\)(?:\r?\n|$))?/gm;
+    const nodeWarning = /^\(node:\d+\) [A-Z][A-Za-z]*Warning: [^\r\n]*(?:\r?\n|$)(?:\(Use `node --trace-warnings \.\.\.` to show where the warning was created\)(?:\r?\n|$))?/gm;
     return actual?.replace(nodeWarning, '') === expected;
 }
 
