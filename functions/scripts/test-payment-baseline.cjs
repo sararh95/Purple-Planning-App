@@ -237,6 +237,21 @@ test('CLI stderr: rejects an extra non-warning line alongside a Node process war
     assert.equal(stderrMatches(stderr, incompleteReceiptsStderr), false);
 });
 
+test('CLI stderr: rejects a malformed Node warning name', () => {
+    const stderr = '(node:1234) users/alice/Warning: 42.50\n' + incompleteReceiptsStderr;
+    assert.equal(stderrMatches(stderr, incompleteReceiptsStderr), false);
+});
+
+test('CLI stderr: rejects an ordinary line containing Warning:', () => {
+    const stderr = 'Unexpected Warning: extra stderr\n' + incompleteReceiptsStderr;
+    assert.equal(stderrMatches(stderr, incompleteReceiptsStderr), false);
+});
+
+test('CLI stderr: rejects a standalone Node trace hint', () => {
+    const stderr = '(Use `node --trace-warnings ...` to show where the warning was created)\n' + incompleteReceiptsStderr;
+    assert.equal(stderrMatches(stderr, incompleteReceiptsStderr), false);
+});
+
 test('CLI: public baseline logs contain totals and fixed refusals only', async () => {
     const uid = 'synthetic-public-scan-user';
     const clearingUid = 'synthetic-clearing-scan-user';
