@@ -56,6 +56,7 @@ test('BL-O215: an auto-pay confirmation spends against the budget made by import
     await data.set('subscriptions/stream', { ...base, id: 'stream', name: 'Stream', category: 'Entertainment', cost: 15, startDate: due, renewalDate: due, autoPayEnabled: true });
     await page.goto('/#/expenses');
     await page.reload();
+    await page.getByRole('combobox', { name: 'Paid From' }).first().selectOption('account:checking');
     await page.getByRole('button', { name: 'Yes, I Paid It' }).first().click({ timeout: 25000 });
     await expect.poll(async () => (await data.list('transactions')).length, { timeout: 15000 }).toBe(1);
     await page.waitForTimeout(4000);
@@ -79,6 +80,7 @@ test('BL-O216: confirming a newer bill still offers the older unpaid one', async
     const offeredBefore = await yes.count();
     await page.screenshot({ path: 'audit_evidence/subscriptions/F3-offered.png' });
     // The newest bill is the last in the list.
+    await page.getByRole('combobox', { name: 'Paid From' }).last().selectOption('account:checking');
     await yes.last().click();
     await expect.poll(async () => (await data.list('transactions')).length, { timeout: 15000 }).toBe(1);
     await page.waitForTimeout(1500);
@@ -157,6 +159,7 @@ test('BL-O216: confirming a legacy remainder and reloading leaves exactly the bi
     const yes = page.getByRole('button', { name: 'Yes, I Paid It' });
     await expect(yes).toHaveCount(1, { timeout: 25000 });
     await expect(page.getByText(/Due on .*\$5\.01/)).toBeVisible();
+    await page.getByRole('combobox', { name: 'Paid From' }).selectOption('account:checking');
     await yes.click();
     await expect.poll(async () => (await data.list('transactions')).length, { timeout: 15000 }).toBe(2);
     await page.reload();

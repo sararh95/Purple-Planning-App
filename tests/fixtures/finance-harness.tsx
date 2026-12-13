@@ -24,6 +24,7 @@ import SinkingFundsList from '../../src/components/SinkingFundsList';
 import GoalsScreen from '../../src/pages/Goals';
 import SinkingFundsScreen from '../../src/pages/SinkingFunds';
 import DebtCalculator from '../../src/pages/DebtCalculator';
+import RecurringConfirmationModal from '../../src/components/RecurringConfirmationModal';
 
 function SubscriptionStatusProbe() {
     const finance = useFinance();
@@ -36,7 +37,8 @@ function Probe() {
     const [writeResult, setWriteResult] = React.useState('');
     const finance = useFinance();
     (window as any).monthCommands = { close: finance.finalizeMonth, reopen: finance.reopenMonth, draft: finance.saveMonthDraft };
-    const mode = new URLSearchParams(location.search).get('mode');
+    const params = new URLSearchParams(location.search);
+    const mode = params.get('mode');
     return <>
         <Toaster />
         {mode === 'debt-forecast' && !finance.loading && <DebtCalculator />}
@@ -77,7 +79,19 @@ function Probe() {
             <button onClick={async () => setWriteResult(String(await finance.addBudget({ id: budgetDocId('Food/Dining 10%', '2026-09'), category: 'Food/Dining 10%', month: '2026-09', limit: 50, spent: 0 })))}>Save escaped budget</button>
             <button onClick={async () => { await finance.deleteBudget(finance.budgets[0].id!); setWriteResult('deleted'); }}>Delete escaped budget</button>
         </>}
-        {mode === 'recurring-retry' && <button onClick={async () => { const item = finance.pendingRecurringConfirmations[0]; if (item) await Promise.all([finance.confirmRecurringTransaction(item.subscription.id, item.date), finance.confirmRecurringTransaction(item.subscription.id, item.date)]); }}>Confirm recurring twice</button>}
+        {mode === 'recurring-modal' && !finance.loading && <RecurringConfirmationModal />}
+        {mode === 'recurring-retry' && <>
+            <output data-testid="recurring-result">{writeResult}</output>
+            <button onClick={async () => {
+                const item = finance.pendingRecurringConfirmations[0];
+                if (!item) return;
+                const confirm: (id: string, date: string, payer: { kind: 'account' | 'debt'; id: string }) => Promise<void> = finance.confirmRecurringTransaction;
+                const checking = { kind: 'account', id: 'checking' } as const;
+                const second = params.get('secondPayer') === 'card' ? { kind: 'debt', id: 'card' } as const : checking;
+                await Promise.all([confirm(item.subscription.id, item.date, checking), confirm(item.subscription.id, item.date, second)]);
+                setWriteResult('complete');
+            }}>Confirm recurring twice</button>
+        </>}
         {mode === 'dashboard' && !finance.loading && <DashboardScreen />}
         {mode === 'subscription-status'  && !finance.loading && <SubscriptionStatusProbe />}
         {mode === 'subscription-expense' && !finance.loading && <AddExpenseModal allowedTabs={['subscription']} onSave={finance.addExpense} onCancel={() => setWriteResult('closed')} />}

@@ -47,6 +47,7 @@ interface PendingRecurring {
     subscription: Subscription;
     date: string;
 }
+type PayerField = 'sourceAccountId' | 'sourceDebtId';
 
 /**
  * Outcome of a write that a caller must branch on.
@@ -147,7 +148,7 @@ interface FinanceContextType extends FinanceState {
     deleteSnapshot: (snapshotId: string) => Promise<void>;
     // Recurring Auto-Log (Safe Mode)
     pendingRecurringConfirmations: PendingRecurring[];
-    confirmRecurringTransaction: (subId: string, date: string) => Promise<void>;
+    confirmRecurringTransaction: (subId: string, date: string, payer: { kind: 'account' | 'debt'; id: string }) => Promise<void>;
     ignoreRecurringTransaction: (subId: string, date: string) => Promise<void>;
     snoozeRecurringTransaction: () => void;
     monthlyClosures: MonthlyClosure[];
@@ -438,7 +439,7 @@ const FinanceSession: React.FC<{ children: ReactNode }> = ({ children }) => {
      * more from here would be worse than the problem being fixed. Callers get a
      * boolean and branch on it; the user-facing toast still happens here.
      */
-    const saveData = async (collectionName: string, item: any): Promise<boolean> => {
+    const saveData = async (collectionName: string, item: any, payerFieldToClear?: PayerField): Promise<boolean> => {
         if (!user) {
             toast.error('You must be logged in to save data');
             return false;
@@ -508,6 +509,8 @@ const FinanceSession: React.FC<{ children: ReactNode }> = ({ children }) => {
             }
             validatedItem.id = documentId;
             const docRef = doc(db, 'users', user.uid, collectionName, documentId);
+            // A concurrent confirmation can target the same row with another payer.
+            if (payerFieldToClear) validatedItem[payerFieldToClear] = deleteField();
 
             return await commitWrite(
                 setDoc(docRef, validatedItem, { merge: true }),
@@ -650,7 +653,7 @@ const FinanceSession: React.FC<{ children: ReactNode }> = ({ children }) => {
     };
 
     // Actions
-    const addTransaction = async (transaction: Omit<Transaction, 'id'>, transactionId?: string): Promise<WriteResult> => {
+    const addTransaction = async (transaction: Omit<Transaction, 'id'>, transactionId?: string, payerFieldToClear?: PayerField): Promise<WriteResult> => {
         if (transaction.principalAmount !== undefined && (!Number.isFinite(transaction.principalAmount) || transaction.principalAmount < 0 || transaction.principalAmount > transaction.amount)) {
             toast.error('Principal must be between zero and the payment total.');
             return { ok: false, reason: 'write-failed' };
@@ -664,7 +667,7 @@ const FinanceSession: React.FC<{ children: ReactNode }> = ({ children }) => {
         // This MUST stay awaited: callers below undo nothing, they simply decline
         // to write companion state, so they need the real outcome — not just the
         // closed-month verdict this used to return.
-        return (await saveData('transactions', newTransaction))
+        return (await saveData('transactions', newTransaction, payerFieldToClear))
             ? { ok: true }
             : { ok: false, reason: 'write-failed' };
     };
@@ -1904,7 +1907,13 @@ const FinanceSession: React.FC<{ children: ReactNode }> = ({ children }) => {
     }, [user, loading, subscriptions, hasSnoozedRecurring, transactions]); // Deep dependency check
 
     // Actions
-    const confirmRecurringTransaction = async (subId: string, date: string) => {
+    const confirmRecurringTransaction: FinanceContextType['confirmRecurringTransaction'] = async (subId, date, payer) => {
+        const sourceAccountId = payer?.kind === 'account' ? payer.id : undefined;
+        const sourceDebtId = payer?.kind === 'debt' ? payer.id : undefined;
+        const hasPayer = sourceAccountId
+            ? accounts.some(account => account.id === sourceAccountId && (account.type === 'checking' || account.type === 'savings'))
+            : !!sourceDebtId && debts.some(debt => debt.id === sourceDebtId && debt.type === 'credit_card');
+        if (!hasPayer) return;
         const item = pendingRecurringConfirmations.find(p => p.subscription.id === subId && p.date === date);
         if (!item) return;
 
@@ -1937,8 +1946,10 @@ const FinanceSession: React.FC<{ children: ReactNode }> = ({ children }) => {
             type: 'expense',
             isRecurring: true,
             linkedSubscriptionId: subscription.id,
-            linkedSubscriptionDate: date
-        }, transactionId);
+            linkedSubscriptionDate: date,
+            sourceAccountId,
+            sourceDebtId
+        }, transactionId, sourceAccountId ? 'sourceDebtId' : 'sourceAccountId');
         // A stable ID per observed payment state makes duplicate confirmations
         // idempotent, while a corrected payment can receive a separate top-up.
         // Leave the card pending if the expense was refused.

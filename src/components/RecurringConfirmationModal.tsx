@@ -1,13 +1,67 @@
 import React from 'react';
-import { X, CheckCircle2, AlertCircle, Clock } from 'lucide-react';
+import { CheckCircle2, AlertCircle, Clock } from 'lucide-react';
 import { useFinance } from '../context/FinanceContext';
 import Modal from './modals/Modal';
+import { formatCurrency } from '../utils';
+
+function RecurringPaymentActions({ subscriptionId, date }: { subscriptionId: string; date: string }) {
+    const { accounts, debts, confirmRecurringTransaction, ignoreRecurringTransaction } = useFinance();
+    const [selectedPayer, setSelectedPayer] = React.useState('');
+    const payerId = React.useId();
+    const accountOptions = accounts.filter(account => account.type === 'checking' || account.type === 'savings')
+        .map(account => ({ kind: 'account' as const, id: account.id, label: `${account.name} (${formatCurrency(account.balance)})` }));
+    const cardOptions = debts.filter(debt => debt.type === 'credit_card')
+        .map(debt => ({ kind: 'debt' as const, id: debt.id, label: `${debt.name} (Credit)` }));
+    const payer = [...accountOptions, ...cardOptions].find(option => selectedPayer === `${option.kind}:${option.id}`);
+
+    return (
+        <div className="flex flex-col gap-2">
+            <label htmlFor={payerId} className="text-xs font-bold text-[var(--color-text-main)]">Paid From</label>
+            <select
+                id={payerId}
+                value={payer ? selectedPayer : ''}
+                onChange={event => setSelectedPayer(event.target.value)}
+                disabled={!accountOptions.length && !cardOptions.length}
+                className="w-full px-3 py-2 rounded-xl bg-[var(--color-background-surface)] border border-[var(--color-surface-border)] text-sm text-[var(--color-text-main)] focus:outline-none focus:ring-2 focus:ring-purple-500"
+            >
+                <option value="">{accountOptions.length || cardOptions.length ? 'Choose an account or card' : 'No accounts or credit cards available'}</option>
+                {accountOptions.length > 0 && (
+                    <optgroup label="Checking & Savings">
+                        {accountOptions.map(option => <option key={option.id} value={`account:${option.id}`}>{option.label}</option>)}
+                    </optgroup>
+                )}
+                {cardOptions.length > 0 && (
+                    <optgroup label="Credit Cards">
+                        {cardOptions.map(option => <option key={option.id} value={`debt:${option.id}`}>{option.label}</option>)}
+                    </optgroup>
+                )}
+            </select>
+            <div className="flex gap-2">
+                <button
+                    onClick={() => { if (payer) void confirmRecurringTransaction(subscriptionId, date, payer); }}
+                    disabled={!payer}
+                    className="flex-1 bg-green-500 enabled:hover:bg-green-600 disabled:opacity-50 text-white py-2 rounded-xl text-xs font-bold transition-colors flex items-center justify-center gap-1 shadow-lg shadow-green-500/20"
+                >
+                    <CheckCircle2 size={14} />
+                    Yes, I Paid It
+                </button>
+                <button
+                    onClick={() => ignoreRecurringTransaction(subscriptionId, date)}
+                    className="flex-1 bg-[var(--color-background-surface)] hover:bg-[var(--color-background-light)] text-[var(--color-text-muted)] border border-[var(--color-surface-border)] py-2 rounded-xl text-xs font-bold transition-colors"
+                >
+                    Skip
+                </button>
+            </div>
+            <p className="text-[10px] text-center text-[var(--color-text-muted)] opacity-70">
+                paid on a different day? click <b>skip</b> & log manually
+            </p>
+        </div>
+    );
+}
 
 const RecurringConfirmationModal: React.FC = () => {
     const {
         pendingRecurringConfirmations,
-        confirmRecurringTransaction,
-        ignoreRecurringTransaction,
         snoozeRecurringTransaction
     } = useFinance();
 
@@ -69,26 +123,7 @@ const RecurringConfirmationModal: React.FC = () => {
                                     </div>
                                 </div>
 
-                                <div className="flex flex-col gap-2">
-                                    <div className="flex gap-2">
-                                        <button
-                                            onClick={() => confirmRecurringTransaction(subscription.id, date)}
-                                            className="flex-1 bg-green-500 hover:bg-green-600 text-white py-2 rounded-xl text-xs font-bold transition-colors flex items-center justify-center gap-1 shadow-lg shadow-green-500/20"
-                                        >
-                                            <CheckCircle2 size={14} />
-                                            Yes, I Paid It
-                                        </button>
-                                        <button
-                                            onClick={() => ignoreRecurringTransaction(subscription.id, date)}
-                                            className="flex-1 bg-[var(--color-background-surface)] hover:bg-[var(--color-background-light)] text-[var(--color-text-muted)] border border-[var(--color-surface-border)] py-2 rounded-xl text-xs font-bold transition-colors"
-                                        >
-                                            Skip
-                                        </button>
-                                    </div>
-                                    <p className="text-[10px] text-center text-[var(--color-text-muted)] opacity-70">
-                                        paid on a different day? click <b>skip</b> & log manually
-                                    </p>
-                                </div>
+                                <RecurringPaymentActions subscriptionId={subscription.id} date={date} />
                             </div>
                         );
                     })}
