@@ -1,7 +1,7 @@
 // BL-O134 rehearsal: production-shaped legacy data (balances as the ed20de4
 // trigger left them, no receipts), then the baseline, then the NEW trigger.
 const assert = require('node:assert/strict');
-const { test, before, after } = require('node:test');
+const { test, before, beforeEach, after } = require('node:test');
 const { execFileSync, spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const { tmpdir } = require('node:os');
@@ -22,6 +22,10 @@ async function toggle(action) {
 }
 before(() => toggle('disable'));
 after(async () => { await toggle('enable'); await admin.app().delete(); });
+
+const cutoverEnv = 'PAYMENT_BASELINE_EMULATOR_CUTOVER';
+const oldCutover = '4102444800:0'; // 2100-01-01, after the emulator writes in the legacy fixtures.
+beforeEach(() => { process.env[cutoverEnv] = oldCutover; });
 
 let sequence = 0;
 async function legacyUser(name) {
@@ -199,7 +203,7 @@ test('card mirror: a charge reverses on both the mirror account and its debt', a
 test('CLI: dry run by default, and --apply refuses inside the quiet window', async () => {
     const u = await legacyUser('cli');
     const script = path.join(__dirname, 'payment-baseline.cjs');
-    const run = (...extra) => { try { return { code: 0, out: execFileSync('node', [script, '--project', process.env.GCLOUD_PROJECT, '--user', u.uid, ...extra], { encoding: 'utf8' }) }; } catch (e) { return { code: e.status, out: e.stdout + e.stderr }; } };
+    const run = (...extra) => { try { return { code: 0, out: execFileSync('node', [script, '--project', process.env.GCLOUD_PROJECT, '--user', u.uid, ...extra], { encoding: 'utf8', env: { ...process.env, [cutoverEnv]: oldCutover } }) }; } catch (e) { return { code: e.status, out: e.stdout + e.stderr }; } };
     assert.equal(run().code, 0);
     assert.equal(run('--require-complete').code, 1, 'the deploy gate fails before the baseline');
     assert.equal((await u.root.collection('_paymentState').get()).size, 0);
@@ -299,7 +303,7 @@ test('CLI: public baseline logs contain totals and fixed refusals only', async (
         ]) {
             const result = spawnSync(process.execPath, [
                 script, '--project', process.env.GCLOUD_PROJECT, '--user', uid, '--user', clearingUid, ...args,
-            ], { encoding: 'utf8' });
+            ], { encoding: 'utf8', env: { ...process.env, [cutoverEnv]: oldCutover } });
             check(`${label}: exit ${code}`, !result.error && result.status === code);
             check(`${label}: exact stdout`, result.stdout === stdout);
             check(`${label}: exact stderr`, stderrMatches(result.stderr, stderr));
@@ -315,4 +319,168 @@ test('CLI: public baseline logs contain totals and fixed refusals only', async (
         fs.rmdirSync(temp);
     }
     assert.deepEqual(failures, []);
+});
+
+const afterCutoverStderr = 'Baseline stopped: transactions after the cutover have no receipt; stop and tell the owner\n';
+
+function setCutoverNear(timestamp, offsetNanoseconds = 0) {
+    const nanoseconds = timestamp.nanoseconds + offsetNanoseconds;
+    const seconds = timestamp.seconds + Math.floor(nanoseconds / 1e9);
+    process.env[cutoverEnv] = `${seconds}:${(nanoseconds + 1e9) % 1e9}`;
+}
+
+async function cutoverPayment(name, { database = db, balance = 1000, amount = 100 } = {}) {
+    const uid = `baseline-cutover-${name}`;
+    const root = database.doc(`users/${uid}`);
+    const account = root.collection('accounts').doc('synthetic-cutover-cash');
+    const source = root.collection('transactions').doc('synthetic-cutover-payment');
+    const receipt = root.collection('_paymentState').doc(`tx_${source.id}`);
+    const row = { amount, type: 'expense', category: 'Food', date: '2026-08-04', sourceAccountId: account.id };
+    await account.set({ name: 'Synthetic cash', type: 'checking', balance });
+    const before = await source.get();
+    await source.create(row);
+    const after = await source.get();
+    const event = { id: `baseline-event-${++sequence}`, params: { userId: uid, transactionId: source.id }, data: { before, after } };
+    return { uid, account, source, receipt, row, event };
+}
+
+function requireComplete(...uids) {
+    const script = path.join(__dirname, 'payment-baseline.cjs');
+    const args = uids.flatMap(uid => ['--user', uid]);
+    const result = spawnSync(process.execPath, [
+        script, '--project', process.env.GCLOUD_PROJECT, ...args, '--require-complete',
+    ], { encoding: 'utf8' });
+    assert.ifError(result.error);
+    return result;
+}
+
+test('cutover (a): a post-cutover row with no receipt is counted and never planned', async () => {
+    const u = await cutoverPayment('plan');
+    setCutoverNear(u.event.data.after.createTime, -1);
+    const { report, entries } = await planPaymentBaseline(db, u.uid);
+    assert.equal(report.toCreate, 0, 'no receipt planned for the post-cutover row');
+    assert.equal(entries.length, 0);
+    assert.equal(report.afterCutoverWithoutReceipt, 1);
+    assert.ok(!JSON.stringify(report).includes(u.source.id), 'the report counts the row without identifying it');
+});
+
+test('cutover (b): baseline leaves a genuine pending create for the trigger to debit exactly once', async () => {
+    const u = await cutoverPayment('pending-create');
+    assert.equal(u.event.data.before.exists, false);
+    assert.equal(u.event.data.after.exists, true);
+    assert.equal((await u.receipt.get()).exists, false);
+    setCutoverNear(u.event.data.after.createTime, -1);
+    const plan = await planPaymentBaseline(db, u.uid);
+    await applyPaymentBaseline(db, u.uid, plan);
+    const baselineReceipt = (await u.receipt.get()).exists;
+    await onTransactionWrite.run(u.event);
+    const firstBalance = (await u.account.get()).data().balance;
+    await onTransactionWrite.run(u.event);
+    const replayBalance = (await u.account.get()).data().balance;
+    assert.deepEqual({ plannedEntries: plan.entries.length, baselineReceipt, firstBalance, replayBalance }, {
+        plannedEntries: 0, baselineReceipt: false, firstBalance: 900, replayBalance: 900,
+    });
+});
+
+test('cutover (c): a pre-cutover row still gets the legacy receipt shape and effects', async () => {
+    const u = await cutoverPayment('legacy', { balance: 900 });
+    setCutoverNear(u.event.data.after.createTime, 1);
+    const plan = await planPaymentBaseline(db, u.uid);
+    assert.equal(plan.report.toCreate, 1);
+    const [entry] = plan.entries;
+    assert.equal(entry.transactionId, u.source.id);
+    assert.deepEqual(entry.effects, { [u.account.path]: -10000 });
+    assert.equal((await applyPaymentBaseline(db, u.uid, plan)).created, 1);
+    const { baseline, ...stored } = (await u.receipt.get()).data();
+    const { at, ...provenance } = baseline;
+    assert.deepEqual(stored, {
+        row: entry.row, effects: entry.effects, targetCreatedAt: entry.targetCreatedAt,
+        version: 1, invoiceBaselineThrough: entry.updateTime,
+    });
+    assert.deepEqual(provenance, { source: 'payment-baseline', legacyRules: 'ed20de4' });
+    assert.ok(at instanceof admin.firestore.Timestamp);
+    assert.equal((await u.account.get()).data().balance, 900);
+});
+
+test('cutover (d): createTime equal to the cutover is counted and never planned', async () => {
+    const u = await cutoverPayment('equal');
+    setCutoverNear(u.event.data.after.createTime);
+    const { report, entries } = await planPaymentBaseline(db, u.uid);
+    assert.equal(entries.length, 0);
+    assert.equal(report.afterCutoverWithoutReceipt, 1);
+});
+
+test('cutover (e): an edit after cutover keeps the old row eligible and updates the quiet window', async () => {
+    const u = await cutoverPayment('edited', { balance: 900 });
+    setCutoverNear(u.event.data.after.createTime, 1);
+    const write = await u.source.update({ description: 'Edited after cutover' });
+    assert.ok(write.writeTime.valueOf() > u.event.data.after.createTime.valueOf());
+    const { report, entries } = await planPaymentBaseline(db, u.uid);
+    assert.equal(entries.length, 1);
+    assert.ok(entries[0].updateTime.isEqual(write.writeTime));
+    assert.equal(report.latestTransactionWrite, new Date(write.writeTime.toMillis()).toISOString());
+});
+
+test('cutover (f): the CLI gate reports only totals and the fixed owner refusal for a post-cutover row', async () => {
+    const u = await cutoverPayment('cli-post', { amount: 72.31 });
+    setCutoverNear(u.event.data.after.createTime, -1);
+    const { status, stdout, stderr } = requireComplete(u.uid);
+    assert.equal(status, 1);
+    assert.equal(stdout, 'Totals: 1 user(s), 0 skipped, 1 transactions, 0 already had receipts, 0 to create, 0 created, 0 mismatches, 1 after cutover without receipts\n');
+    assert.ok(stderrMatches(stderr, afterCutoverStderr), stderr);
+    for (const marker of [u.uid, u.source.id, u.source.path, u.account.path, String(u.row.amount),
+        new Date(u.event.data.after.createTime.toMillis()).toISOString(), 'baseline-apply']) {
+        assert.ok(!`${stdout}${stderr}`.includes(marker), `CLI output must not contain ${marker}`);
+    }
+});
+
+test('cutover (g): apply refuses a post-cutover entry even when all its versions match', async () => {
+    const u = await cutoverPayment('apply');
+    const plan = await planPaymentBaseline(db, u.uid);
+    assert.equal(plan.entries.length, 1);
+    const [entry] = plan.entries;
+    assert.ok(entry.updateTime.isEqual((await u.source.get()).updateTime));
+    assert.deepEqual(entry.targetCreatedAt, { [u.account.path]: (await u.account.get()).createTime });
+    setCutoverNear(u.event.data.after.createTime, -1);
+    const report = await applyPaymentBaseline(db, u.uid, plan);
+    assert.equal(report.created, 0, 'apply must refuse the otherwise valid entry');
+    assert.equal((await u.receipt.get()).exists, false);
+    assert.equal(report.afterCutoverWithoutReceipt, 1);
+    assert.deepEqual(report.changedSincePlan, []);
+});
+
+async function mismatchedReceipt(name) {
+    const u = await cutoverPayment(name, { balance: 900 });
+    await u.receipt.create({ row: null, effects: {}, targetCreatedAt: {}, version: 1 });
+    return u.uid;
+}
+
+test('cutover (h): the CLI gate still fails for a mismatch alone', async () => {
+    const uid = await mismatchedReceipt('cli-mismatch');
+    const { status, stdout, stderr } = requireComplete(uid);
+    assert.equal(status, 1);
+    assert.match(stdout, /1 already had receipts, 0 to create, 0 created, 1 mismatches/);
+    assert.ok(stderrMatches(stderr, incompleteReceiptsStderr), stderr);
+});
+
+test('cutover (h): the CLI gate emits both fixed refusals in order for mixed users', async () => {
+    const mismatchUid = await mismatchedReceipt('cli-mixed-mismatch');
+    const u = await cutoverPayment('cli-mixed-post');
+    setCutoverNear(u.event.data.after.createTime, -1);
+    const { status, stdout, stderr } = requireComplete(u.uid, mismatchUid);
+    assert.equal(status, 1);
+    assert.equal(stdout, 'Totals: 2 user(s), 0 skipped, 2 transactions, 1 already had receipts, 0 to create, 0 created, 1 mismatches, 1 after cutover without receipts\n');
+    assert.ok(stderrMatches(stderr, incompleteReceiptsStderr + afterCutoverStderr), stderr);
+});
+
+test('cutover override: a local emulator with a non-demo database uses the production cutover', async () => {
+    const database = new admin.firestore.Firestore({ projectId: 'synthetic-baseline-non-demo' });
+    try {
+        const u = await cutoverPayment('non-demo', { database });
+        const { report, entries } = await planPaymentBaseline(database, u.uid);
+        assert.equal(entries.length, 0, 'the future test override must be ignored for the non-demo database');
+        assert.equal(report.afterCutoverWithoutReceipt, 1);
+    } finally {
+        await database.terminate();
+    }
 });
