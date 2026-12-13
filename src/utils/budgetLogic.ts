@@ -1,4 +1,5 @@
-import { Transaction, MonthlyClosure } from '../types';
+import { Debt, Transaction, MonthlyClosure } from '../types';
+import { cardPaymentBreakdown } from './spendingTotals';
 
 /** Historical wizard bookkeeping is preserved in history, not treated as new income/spending. */
 export const isLegacyMonthCarry = (row: Partial<Transaction>) => !row.sourceAccountId && !row.sourceDebtId && !row.linkedDebtId
@@ -25,7 +26,7 @@ export interface EnvelopeStatus {
 
 /**
  * Calculates the rollover amount from the previous month.
- * Logic: (Previous Month Income - Previous Month Expenses)
+ * Without a saved carry, use previous-month income minus spending under H3.
  *
  * BL-O35: this CAN return a negative number, and that is deliberate. Overspending
  * in July genuinely leaves less to allocate in August, so the deficit carries.
@@ -37,7 +38,7 @@ export interface EnvelopeStatus {
  * described a different behaviour, so nobody could tell what was intended. If the
  * rule ever changes, change all three.
  */
-export const calculateRollover = (transactions: Transaction[], currentMonthYYYYMM: string, closures: MonthlyClosure[] = []): number => {
+export const calculateRollover = (transactions: Transaction[], currentMonthYYYYMM: string, closures: MonthlyClosure[] = [], debts: readonly Debt[] = []): number => {
     const [yearStr, monthStr] = currentMonthYYYYMM.split('-');
     const currentYear = parseInt(yearStr);
     const currentMonth = parseInt(monthStr);
@@ -62,7 +63,10 @@ export const calculateRollover = (transactions: Transaction[], currentMonthYYYYM
 
     const expenses = prevMonthTxs
         .filter(t => t.type === 'expense')
-        .reduce((sum, t) => sum + t.amount, 0);
+        .reduce((sum, t) => {
+            const payment = cardPaymentBreakdown(t, debts);
+            return sum + (payment ? payment.spendingCents / 100 : t.amount);
+        }, 0);
 
     // New closures record the user's allowance directly. Reopening retains it until
     // a subsequent close changes it; it never creates income or moves cash.
