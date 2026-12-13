@@ -1135,3 +1135,62 @@ test.describe('G2 Clear All Allocations', () => {
         expect(records).toEqual(rows);
     });
 });
+
+test.describe('G6 Month End spending', () => {
+    const month = '2026-12';
+    const row = { type: 'expense', amount: 100, category: 'Groceries', date: `${month}-10`, description: 'Groceries' };
+    const purchase = { ...row, id: 'purchase', sourceDebtId: 'card' };
+    const payment = { ...row, id: 'payment', category: 'Debt Repayment', description: 'Payment to Test Card', linkedDebtId: 'card' };
+    const card = { id: 'card', name: 'Test Card', type: 'credit_card', balance: 0, rate: 0, minPayment: 0 };
+    const loan = { ...card, id: 'loan', name: 'Test Loan', type: 'loan' };
+    const budgets = [{ id: 'groceries', category: 'Groceries', month, limit: 100, spent: 0 }];
+    const totalSpend = (page: Page) => page.getByText('Total Spend', { exact: true }).locator('xpath=following-sibling::div[1]');
+    const netResult = (page: Page) => page.getByText('Net Result', { exact: true }).locator('xpath=following-sibling::div[1]');
+
+    async function openFinancialHealth(page: Page, transactions: object[], debts: object[]) {
+        await page.clock.setFixedTime(new Date('2026-12-15T12:00:00'));
+        await openHarness(page, 'planning');
+        await switchUser(page, 'alice');
+        await load(page, 'alice', { budgets, transactions, debts });
+        await page.getByRole('button', { name: /Close Month$/ }).click();
+        for (const name of ['Next: Income Audit', 'Next: Check Cards', 'Next: Financial Health']) {
+            await page.getByRole('button', { name }).click();
+        }
+    }
+
+    for (const [label, transactions, expectedSpend, expectedNet] of [
+        ['full card principal', [purchase, { ...payment, principalAmount: 100 }], '$100.00', '+$0.00'],
+        ['card principal with interest', [purchase, { ...payment, principalAmount: 90 }], '$110.00', '-$10.00'],
+        ['legacy card payment without principalAmount', [purchase, payment], '$100.00', '+$0.00'],
+        ['payment to a loan', [purchase, { ...payment, linkedDebtId: 'loan', principalAmount: 100 }], '$200.00', '-$100.00'],
+        ['payment linked to a missing debt', [purchase, { ...payment, linkedDebtId: 'deleted-card', principalAmount: 100 }], '$200.00', '-$100.00'],
+        ['matched refund and legacy carry rows', [
+            purchase,
+            { ...row, id: 'refund', type: 'income', category: 'GROCERIES', amount: 20 },
+            { ...row, id: 'old-deficit', category: 'Debt', description: 'Deficit from November 2026', amount: 15 },
+            { ...row, id: 'old-surplus', type: 'income', category: 'Rollover Surplus', description: 'Surplus from November 2026', amount: 30 },
+        ], '$80.00', '+$20.00'],
+    ] as const) {
+        test(`shows Total Spend and Net Result for ${label}`, async ({ page }) => {
+            await openFinancialHealth(page, [...transactions], [card, loan]);
+            const spend = await totalSpend(page).innerText();
+            const net = await netResult(page).innerText();
+            console.log(`G6 Financial Health ${label}: Total Spend ${spend}, Net Result ${net}`);
+            expect.soft(spend, 'Total Spend').toBe(expectedSpend);
+            expect(net, 'Net Result').toBe(expectedNet);
+        });
+    }
+
+    test('recomputes Financial Health when the card arrives after the transactions', async ({ page }) => {
+        await openFinancialHealth(page, [purchase, { ...payment, principalAmount: 100 }], []);
+        const before = await totalSpend(page).innerText();
+        await deliver(page, 'alice', 'debts', [card]);
+        await expect.poll(async () => (await state(page)).debts.map((debt: { id: string }) => debt.id)).toEqual([card.id]);
+        const after = await totalSpend(page).innerText();
+        const net = await netResult(page).innerText();
+        console.log(`G6 Financial Health late card: Total Spend ${before} -> ${after}, Net Result ${net}`);
+        expect.soft(before, 'Total Spend before the card arrives').toBe('$200.00');
+        expect.soft(after, 'Total Spend after the card arrives').toBe('$100.00');
+        expect(net, 'Net Result after the card arrives').toBe('+$0.00');
+    });
+});

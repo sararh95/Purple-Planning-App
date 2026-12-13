@@ -7,6 +7,7 @@ import {
 } from '../budgetLogic';
 import { Transaction } from '../../types';
 import { isLegacyMonthCarry } from '../budgetLogic';
+import type { Debt, MonthlyClosure } from '../../types';
 
 const tx = (over: Partial<Transaction>): Transaction => ({
     id: Math.random().toString(36).slice(2),
@@ -65,6 +66,45 @@ describe('calculateRollover', () => {
             tx({ type: 'expense', amount: 400, date: '2026-06-02' })
         ];
         expect(calculateRollover(txs, '2026-07')).toBe(-300);
+    });
+});
+
+describe('G6 rollover spending', () => {
+    const card: Debt = { id: 'card', name: 'Test Card', type: 'credit_card', balance: 100, rate: 0, minPayment: 0 };
+    const loan: Debt = { ...card, id: 'loan', name: 'Test Loan', type: 'loan' };
+    // This call signature also runs on BASE, where the fourth argument is ignored.
+    const rollover: (rows: Transaction[], month: string, closures: MonthlyClosure[], debts: Debt[]) => number = calculateRollover;
+    const previousMonth = [
+        tx({ type: 'income', amount: 1000 }),
+        tx({ category: 'Groceries', amount: 100, sourceDebtId: card.id }),
+    ];
+    const payment = (fields: Partial<Transaction>) => tx({
+        category: 'Debt Repayment', description: 'Payment to Test Card', amount: 100,
+        linkedDebtId: card.id, ...fields,
+    });
+
+    it.each([
+        ['full card principal', payment({ principalAmount: 100 }), 900],
+        ['card principal with interest', payment({ principalAmount: 90 }), 890],
+        ['legacy card payment without principalAmount', payment({}), 900],
+        ['payment to a loan', payment({ linkedDebtId: loan.id, principalAmount: 100 }), 800],
+        ['payment linked to a missing debt', payment({ linkedDebtId: 'deleted-card', principalAmount: 100 }), 800],
+        ['name-only payment', payment({ linkedDebtId: undefined, principalAmount: 100 }), 800],
+    ] as const)('calculates fallback for %s', (label, row, expected) => {
+        const actual = rollover([...previousMonth, row], '2026-07', [], [card, loan]);
+        console.log(`G6 rollover ${label}: got ${actual}, expected ${expected}`);
+        expect(actual).toBe(expected);
+    });
+
+    it('keeps the saved version 1 carry for a month with a card payment', () => {
+        const closure: MonthlyClosure = {
+            id: '2026-06', dateClosed: '2026-07-01', isClosed: true, status: 'finalized',
+            totalSpend: 200, totalLimit: 100, surplus: -100, selectedAction: 'deduct',
+            carryAmount: -100, effectsVersion: 1,
+        };
+        const actual = rollover([...previousMonth, payment({ principalAmount: 100 })], '2026-07', [closure], [card]);
+        console.log(`G6 saved version 1 carry: got ${actual}, expected -100`);
+        expect(actual).toBe(-100);
     });
 });
 
