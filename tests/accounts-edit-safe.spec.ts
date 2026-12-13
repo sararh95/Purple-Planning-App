@@ -30,7 +30,7 @@ test('creates Vacation separately after an expense changes Checking in another t
     }
 
     // Wait for this tab to receive the balance update as well as the server.
-    const netWorth = page.getByRole('heading', { name: 'Net Worth', exact: true }).locator('..');
+    const netWorth = page.getByRole('heading', { name: 'Net Worth', exact: true }).locator('../..');
     await expect(netWorth.getByText('$800.00', { exact: true })).toBeVisible();
     const cancel = editor.getByRole('button', { name: 'Cancel', exact: true });
     if (await cancel.isVisible()) await cancel.click();
