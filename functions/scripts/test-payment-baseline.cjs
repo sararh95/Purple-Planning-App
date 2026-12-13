@@ -218,6 +218,40 @@ test('CLI: dry run by default, and --apply refuses inside the quiet window', asy
     assert.throws(() => execFileSync('node', [script, '--user', u.uid], { stdio: 'pipe' }), 'no project is refused');
 });
 
+function stderrMatches(actual, expected) {
+    // The standard trace hint belongs to the warning immediately above it.
+    const nodeWarning = /^\(node:\d+\) [A-Z][A-Za-z]*Warning: [^\r\n]*(?:\r?\n|$)(?:\(Use `node --trace-warnings \.\.\.` to show where the warning was created\)(?:\r?\n|$))?/gm;
+    return actual?.replace(nodeWarning, '') === expected;
+}
+
+const incompleteReceiptsStderr = 'Baseline stopped: payment receipts are incomplete\n';
+const metadataWarningStderr = '(node:1234) MetadataLookupWarning: received unexpected error = Request failed with status code 401 code = UNKNOWN\n'
+    + '(Use `node --trace-warnings ...` to show where the warning was created)\n';
+
+test('CLI stderr: accepts a Node process warning and its trace hint before a fixed refusal', () => {
+    assert.equal(stderrMatches(metadataWarningStderr + incompleteReceiptsStderr, incompleteReceiptsStderr), true);
+});
+
+test('CLI stderr: rejects an extra non-warning line alongside a Node process warning', () => {
+    const stderr = metadataWarningStderr + 'Baseline stopped: extra\n' + incompleteReceiptsStderr;
+    assert.equal(stderrMatches(stderr, incompleteReceiptsStderr), false);
+});
+
+test('CLI stderr: rejects a malformed Node warning name', () => {
+    const stderr = '(node:1234) users/alice/Warning: 42.50\n' + incompleteReceiptsStderr;
+    assert.equal(stderrMatches(stderr, incompleteReceiptsStderr), false);
+});
+
+test('CLI stderr: rejects an ordinary line containing Warning:', () => {
+    const stderr = 'Unexpected Warning: extra stderr\n' + incompleteReceiptsStderr;
+    assert.equal(stderrMatches(stderr, incompleteReceiptsStderr), false);
+});
+
+test('CLI stderr: rejects a standalone Node trace hint', () => {
+    const stderr = '(Use `node --trace-warnings ...` to show where the warning was created)\n' + incompleteReceiptsStderr;
+    assert.equal(stderrMatches(stderr, incompleteReceiptsStderr), false);
+});
+
 test('CLI: public baseline logs contain totals and fixed refusals only', async () => {
     const uid = 'synthetic-public-scan-user';
     const clearingUid = 'synthetic-clearing-scan-user';
@@ -268,7 +302,7 @@ test('CLI: public baseline logs contain totals and fixed refusals only', async (
             ], { encoding: 'utf8' });
             check(`${label}: exit ${code}`, !result.error && result.status === code);
             check(`${label}: exact stdout`, result.stdout === stdout);
-            check(`${label}: exact stderr`, result.stderr === stderr);
+            check(`${label}: exact stderr`, stderrMatches(result.stderr, stderr));
             for (const [marker, detail] of markers) {
                 check(`${label}: no ${detail} in stdout or stderr`, !`${result.stdout}${result.stderr}`.includes(marker));
             }
