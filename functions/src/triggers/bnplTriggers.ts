@@ -89,7 +89,7 @@ export async function refreshBnplMinimumsForUser(
  * - Prevents race conditions from concurrent client updates.
  */
 export const onBNPLPlanWrite = onDocumentWritten(
-    { document: 'users/{userId}/debts/{debtId}/bnpl_plans/{planId}', region: 'us-west2' },
+    { document: 'users/{userId}/debts/{debtId}/bnpl_plans/{planId}', region: 'us-west2', retry: true },
     async (event) => {
         const { userId, debtId } = event.params;
         const db = admin.firestore();
@@ -145,6 +145,7 @@ export const onBNPLPlanWrite = onDocumentWritten(
 
         } catch (error) {
             console.error(`[onBNPLPlanWrite] Transaction failed for Debt ${debtId}`, error);
+            throw error;
         }
     });
 
