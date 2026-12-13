@@ -1,4 +1,5 @@
 import { test, expect, Page } from '@playwright/test';
+import type { Account } from '../src/types';
 
 const collections = ['transactions', 'goals', 'budgets', 'accounts', 'subscriptions', 'debts', 'incomeSources', 'sinkingFunds', 'loanAllocations', 'monthlyClosures', 'settings/preferences', 'bnpl_plans'];
 async function openHarness(page: Page, mode = '') {
@@ -889,4 +890,139 @@ test('same-name subscription picker shows each remainder and prefills its unpaid
     await expect(page.getByRole('button', { name: /QA Renamed.*20.00 remaining/ })).toBeVisible();
     await partial.click();
     await expect(page.getByPlaceholder('0.00').first()).toHaveValue('12');
+});
+
+test.describe('account edit safety', () => {
+    const checking: Account = { id: 'account', name: 'Checking', type: 'checking', balance: 1000 };
+    const other: Account = { id: 'other', name: 'Emergency', type: 'savings', balance: 200 };
+    const accountPath = 'users/alice/accounts/account';
+    const refusal = 'The balance changed. Cancel and reopen the editor to review it.';
+    const editor = (page: Page) => page.getByRole('dialog', { name: 'Manage Accounts' });
+    const nameField = (page: Page) => editor(page).getByPlaceholder('e.g. Chase Sapphire, Klarna');
+    const balanceField = (page: Page) => editor(page).getByPlaceholder('0.00');
+    const record = (page: Page, path = accountPath) => page.evaluate(path => (window as any).firestoreHarness.record(path), path);
+    const writes = (page: Page) => page.evaluate(() => (window as any).firestoreHarness.writes
+        .filter((write: { path: string }) => write.path.startsWith('users/alice/accounts/')));
+
+    async function openEdit(page: Page, account = checking) {
+        await openHarness(page, 'account');
+        await switchUser(page, 'alice');
+        await load(page, 'alice', { accounts: [account] });
+        await expect(nameField(page)).toHaveValue(account.name);
+    }
+
+    async function refreshAccounts(page: Page, accounts: typeof checking[]) {
+        await deliver(page, 'alice', 'accounts', accounts);
+        // A same-value snapshot leaves the probe's text unchanged. Let React
+        // commit the replacement array and run the modal's snapshot effects.
+        await page.evaluate(() => new Promise<void>(resolve => {
+            requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+        }));
+    }
+
+    async function save(page: Page) {
+        await editor(page).locator('form button[type="submit"]').click();
+        await expect(editor(page).locator('form button[type="submit"]:disabled')).toHaveCount(0);
+    }
+
+    test('creates a separate Vacation account after a refresh during pencil edit', async ({ page }) => {
+        const original = { ...checking, icon: 'wallet', color: 'text-violet-400' };
+        await openHarness(page, 'account-list');
+        await switchUser(page, 'alice');
+        await load(page, 'alice', { accounts: [original, other] });
+        const dialog = editor(page);
+        await dialog.locator('div.group').filter({ has: page.getByText('Checking', { exact: true }) })
+            .getByTitle('Edit Account').click();
+        await expect(balanceField(page)).toHaveValue('1000');
+        await refreshAccounts(page, [original, other]);
+
+        const cancel = dialog.getByRole('button', { name: 'Cancel', exact: true });
+        if (await cancel.isVisible()) await cancel.click();
+        await dialog.getByRole('button', { name: 'Add New Account' }).click();
+        await nameField(page).fill('Vacation');
+        await dialog.locator('form select').selectOption('savings');
+        await balanceField(page).fill('500');
+        await save(page);
+
+        const accountWrites = await writes(page);
+        expect.soft(await record(page), 'Checking must remain unchanged').toEqual(original);
+        expect.soft(await record(page, 'users/alice/accounts/other')).toEqual(other);
+        expect(accountWrites).toHaveLength(1);
+        expect(accountWrites[0].path).not.toBe(accountPath);
+        expect(accountWrites[0].path).not.toBe('users/alice/accounts/other');
+        expect(await record(page, accountWrites[0].path)).toMatchObject({ name: 'Vacation', type: 'savings', balance: 500 });
+    });
+
+    test('renames Checking with a name-only write after its stored balance moves', async ({ page }) => {
+        await openEdit(page);
+        await expect(balanceField(page)).toHaveValue('1000');
+        const moved = { ...checking, balance: 800 };
+        await refreshAccounts(page, [moved]);
+        await nameField(page).fill('Everyday');
+        await save(page);
+        expect.soft(await record(page)).toEqual({ ...moved, name: 'Everyday' });
+        expect(await writes(page)).toEqual([{ kind: 'update', path: accountPath, value: { name: 'Everyday' } }]);
+    });
+
+    test('refuses a typed balance after the stored balance moves and keeps the draft open', async ({ page }) => {
+        await openEdit(page);
+        await expect(balanceField(page)).toHaveValue('1000');
+        const moved = { ...checking, balance: 800 };
+        await refreshAccounts(page, [moved]);
+        await nameField(page).fill('Everyday');
+        await balanceField(page).fill('900');
+        await save(page);
+        expect.soft(await record(page)).toEqual(moved);
+        expect.soft(await writes(page)).toEqual([]);
+        const draft = await editor(page).locator('form').evaluateAll(forms => forms.map(form => ({
+            name: form.querySelector<HTMLInputElement>('input[placeholder="e.g. Chase Sapphire, Klarna"]')?.value,
+            balance: form.querySelector<HTMLInputElement>('input[placeholder="0.00"]')?.value,
+        })));
+        expect.soft(draft).toEqual([{ name: 'Everyday', balance: '900' }]);
+        expect(await page.getByText(refusal, { exact: true }).count()).toBe(1);
+    });
+
+    test('saves an intentional balance change when Checking still has the loaded balance', async ({ page }) => {
+        await openEdit(page);
+        await balanceField(page).fill('900');
+        await save(page);
+        expect(await record(page)).toMatchObject({ balance: 900 });
+    });
+
+    for (const [label, account] of [
+        ['custom icon and colour', { ...checking, icon: 'wallet', color: 'text-violet-400' }],
+        ['retired credit card without APR', { ...checking, type: 'credit_card', balance: -200.25 }],
+        ['absent icon and colour', checking],
+        ['retired loan with payment details', { ...checking, type: 'loan', balance: -900, apr: 6, minPayment: 25, dueDate: 17 }],
+        ['retired BNPL with installment details', { ...checking, type: 'bnpl', balance: -150, frequency: 'bi-weekly', startDate: '2026-12-01', installmentsTotal: 6, installmentsPaid: 2 }],
+    ] as const) {
+        test(`keeps the saved fields when renaming an account with ${label}`, async ({ page }) => {
+            await openEdit(page, account);
+            await nameField(page).fill('Renamed');
+            await save(page);
+            expect.soft(await record(page)).toEqual({ ...account, name: 'Renamed' });
+            expect(await writes(page)).toEqual([{ kind: 'update', path: accountPath, value: { name: 'Renamed' } }]);
+        });
+    }
+
+    test('keeps the typed name through same-value and changed account snapshots', async ({ page }) => {
+        await openEdit(page);
+        await nameField(page).fill('Everyday');
+        await refreshAccounts(page, [checking]);
+        expect.soft(await nameField(page).inputValue()).toBe('Everyday');
+        await refreshAccounts(page, [{ ...checking, balance: 800 }]);
+        expect.soft(await nameField(page).inputValue()).toBe('Everyday');
+        expect(await balanceField(page).inputValue()).toBe('1000');
+    });
+
+    test('opens the direct edit when the account first arrives after the dialog mounts', async ({ page }) => {
+        await openHarness(page, 'account');
+        await switchUser(page, 'alice');
+        await load(page, 'alice');
+        await expect(editor(page)).toBeVisible();
+        await expect(nameField(page)).toHaveCount(0);
+        await deliver(page, 'alice', 'accounts', [checking]);
+        await expect(nameField(page)).toHaveValue('Checking');
+        await expect(balanceField(page)).toHaveValue('1000');
+    });
 });
