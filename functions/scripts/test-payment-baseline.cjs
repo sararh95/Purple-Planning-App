@@ -284,7 +284,7 @@ test('CLI: public baseline logs contain totals and fixed refusals only', async (
     const report = path.join(temp, 'baseline.json');
     const script = path.join(__dirname, 'payment-baseline.cjs');
     const unexpectedMarker = 'synthetic-unexpected-error-detail';
-    const totals = created => `Totals: 2 user(s), 1 skipped, 1 transactions, 0 already had receipts, 1 to create, ${created} created, 0 mismatches\n`;
+    const totals = created => `Totals: 2 user(s), 1 skipped, 1 transactions, 0 already had receipts, 1 to create, ${created} created, 0 mismatches, 0 after cutover without receipts\n`;
     const markers = [
         [uid, 'scanned user ID'], [clearingUid, 'clearing user ID'],
         [transactionId, 'transaction ID'], [account.path, 'document path'],

@@ -10,8 +10,8 @@ import { chargeContribution, debtContribution } from "./transactionContributions
  * (`users/{uid}/_paymentState/tx_{id}`) saying what that row has already done
  * to each balance. An edit or delete applies `new effects − receipt effects`.
  * A row with no receipt cannot be edited safely, so the trigger refuses it
- * ("Payment baseline required"). Every transaction written before that trigger
- * ships has no receipt — this module writes them, once, before the deploy.
+ * ("Payment baseline required"). This module can backfill missing receipts for
+ * transactions created before the receipt trigger's functions deploy started.
  *
  * What a receipt records is what the PREVIOUS trigger already applied, because
  * that is the money the new trigger must reverse on a later edit or delete.
@@ -38,6 +38,27 @@ type Effects = Record<string, number>;
 type Snap = admin.firestore.DocumentSnapshot;
 const cents = (amount: number = 0) => Math.round(amount * 100);
 const PAYMENT_STATE = "_paymentState";
+// Start of the functions deploy in Actions run 41000342334.
+const PAYMENT_BASELINE_CUTOVER = admin.firestore.Timestamp.fromMillis(Date.parse("2026-10-30T04:03:28Z"));
+
+function baselineCutover(db: admin.firestore.Firestore): admin.firestore.Timestamp {
+    const override = process.env.PAYMENT_BASELINE_EMULATOR_CUTOVER;
+    const emulatorHost = process.env.FIRESTORE_EMULATOR_HOST ?? "";
+    if (!override || !/^(?:localhost|127\.0\.0\.1|\[::1\]):\d+$/i.test(emulatorHost)) return PAYMENT_BASELINE_CUTOVER;
+
+    // The initialized Firestore client's projectId getter is omitted from its public types.
+    const { projectId } = db as admin.firestore.Firestore & { readonly projectId?: string };
+    if (!projectId?.startsWith("demo-")) return PAYMENT_BASELINE_CUTOVER;
+
+    const parts = /^(-?\d+):(\d{1,9})$/.exec(override);
+    if (!parts) throw new Error("PAYMENT_BASELINE_EMULATOR_CUTOVER must be seconds:nanoseconds");
+    return new admin.firestore.Timestamp(Number(parts[1]), Number(parts[2]));
+}
+
+function atOrAfterCutover(timestamp: admin.firestore.Timestamp, cutover: admin.firestore.Timestamp): boolean {
+    return timestamp.seconds > cutover.seconds
+        || (timestamp.seconds === cutover.seconds && timestamp.nanoseconds >= cutover.nanoseconds);
+}
 
 export interface BaselineEntry {
     transactionId: string;
@@ -51,6 +72,7 @@ export interface BaselineReport {
     userId: string;
     transactions: number;
     alreadyBaselined: number;
+    afterCutoverWithoutReceipt: number;
     toCreate: number;
     created: number;
     applied: boolean;
@@ -157,6 +179,7 @@ export async function planPaymentBaseline(db: admin.firestore.Firestore, uid: st
         db.collection(`${root}/debts`).get(),
         db.collection(`${root}/accounts`).get(),
     ]);
+    const cutover = baselineCutover(db);
     const debts = new Map(debtSnaps.docs.map(d => [d.id, d.data()]));
     const targets = new Map<string, Snap>();
     for (const snap of [...debtSnaps.docs, ...accountSnaps.docs]) targets.set(snap.ref.path, snap);
@@ -166,7 +189,8 @@ export async function planPaymentBaseline(db: admin.firestore.Firestore, uid: st
     const existing = new Map(receipts.docs.map(r => [r.id, r.data()]));
 
     const report: BaselineReport = {
-        userId: uid, transactions: transactions.size, alreadyBaselined: 0, toCreate: 0, created: 0, applied: false,
+        userId: uid, transactions: transactions.size, alreadyBaselined: 0, afterCutoverWithoutReceipt: 0,
+        toCreate: 0, created: 0, applied: false,
         latestTransactionWrite: null, receiptMismatches: [], ruleDifferences: [], missingTargets: [],
         bnplPlanDrift: [], zeroFlooredDebts: [], changedSincePlan: [],
         fingerprintBefore: await fingerprintUser(db, uid), fingerprintAfter: null,
@@ -186,6 +210,10 @@ export async function planPaymentBaseline(db: admin.firestore.Firestore, uid: st
             if (JSON.stringify(financialRow(prior.row)) !== JSON.stringify(row)) {
                 report.receiptMismatches.push({ transactionId: tx.id, reason: "receipt row differs from the transaction (an event may still be pending)" });
             }
+            continue;
+        }
+        if (atOrAfterCutover(tx.createTime, cutover)) {
+            report.afterCutoverWithoutReceipt++;
             continue;
         }
         const legacy = legacyEffects(root, data, debts);
@@ -241,7 +269,9 @@ export async function applyPaymentBaseline(db: admin.firestore.Firestore, uid: s
             const paths = Object.keys(entry.targetCreatedAt);
             const [sourceSnap, receiptSnap, ...targetSnaps] = await t.getAll(source, receipt, ...paths.map(p => db.doc(p)));
             if (receiptSnap.exists) return "exists";
-            if (!sourceSnap.exists || !sourceSnap.updateTime!.isEqual(entry.updateTime)) return "changed";
+            if (!sourceSnap.createTime) return "changed";
+            if (atOrAfterCutover(sourceSnap.createTime, baselineCutover(db))) return "after-cutover";
+            if (!sourceSnap.updateTime?.isEqual(entry.updateTime)) return "changed";
             if (targetSnaps.some((snap, i) => !snap.exists || !snap.createTime!.isEqual(entry.targetCreatedAt[paths[i]]))) return "changed";
             t.create(receipt, {
                 row: entry.row, effects: entry.effects, targetCreatedAt: entry.targetCreatedAt, version: 1,
@@ -253,6 +283,7 @@ export async function applyPaymentBaseline(db: admin.firestore.Firestore, uid: s
             return "created";
         });
         if (outcome === "created") report.created++;
+        else if (outcome === "after-cutover") report.afterCutoverWithoutReceipt++;
         else if (outcome === "changed") report.changedSincePlan.push(entry.transactionId);
     }
     report.fingerprintAfter = await fingerprintUser(db, uid);

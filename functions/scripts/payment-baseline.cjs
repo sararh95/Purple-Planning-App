@@ -56,7 +56,7 @@ async function main() {
     const uids = args.allUsers ? (await db.collection('users').listDocuments()).map(d => d.id) : args.users;
     const reports = [];
     const refusals = new Set();
-    const totals = { skipped: 0, transactions: 0, alreadyBaselined: 0, toCreate: 0, created: 0, mismatches: 0 };
+    const totals = { skipped: 0, transactions: 0, alreadyBaselined: 0, toCreate: 0, created: 0, mismatches: 0, afterCutoverWithoutReceipt: 0 };
     for (const uid of uids) {
         const lifecycle = (await db.doc(`_accountLifecycle/${uid}`).get()).data();
         if (lifecycle?.clearing) {
@@ -72,25 +72,29 @@ async function main() {
             refusals.add('Baseline stopped: transactions were written inside the quiet window');
         } else if (args.apply) {
             report = await applyPaymentBaseline(db, uid, plan);
-            if (report.fingerprintAfter !== report.fingerprintBefore || report.changedSincePlan.length) {
+            if (report.fingerprintAfter !== report.fingerprintBefore || report.changedSincePlan.length
+                || report.afterCutoverWithoutReceipt !== plan.report.afterCutoverWithoutReceipt) {
                 refusals.add('Baseline stopped: data changed during apply');
             }
-        }
-        if (args.requireComplete && (report.toCreate || report.receiptMismatches.length)) {
-            refusals.add('Baseline stopped: payment receipts are incomplete');
         }
         reports.push(report);
         totals.transactions += report.transactions;
         totals.alreadyBaselined += report.alreadyBaselined;
         totals.created += report.created;
         totals.mismatches += report.receiptMismatches.length;
+        totals.afterCutoverWithoutReceipt += report.afterCutoverWithoutReceipt;
+    }
+    if (args.requireComplete) {
+        if (totals.toCreate || totals.mismatches) refusals.add('Baseline stopped: payment receipts are incomplete');
+        if (totals.afterCutoverWithoutReceipt) refusals.add('Baseline stopped: transactions after the cutover have no receipt; stop and tell the owner');
     }
     if (args.report) fs.writeFileSync(args.report, JSON.stringify(reports, null, 2));
     await admin.app().delete();
     for (const refusal of refusals) console.error(refusal);
     if (refusals.size) process.exitCode = 1;
     console.log(`Totals: ${uids.length} user(s), ${totals.skipped} skipped, ${totals.transactions} transactions, `
-        + `${totals.alreadyBaselined} already had receipts, ${totals.toCreate} to create, ${totals.created} created, ${totals.mismatches} mismatches`);
+        + `${totals.alreadyBaselined} already had receipts, ${totals.toCreate} to create, ${totals.created} created, ${totals.mismatches} mismatches, `
+        + `${totals.afterCutoverWithoutReceipt} after cutover without receipts`);
 }
 
 main().catch(() => {
