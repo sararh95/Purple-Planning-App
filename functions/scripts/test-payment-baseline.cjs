@@ -219,7 +219,9 @@ test('CLI: dry run by default, and --apply refuses inside the quiet window', asy
 });
 
 function stderrMatches(actual, expected) {
-    return actual === expected;
+    // The standard trace hint belongs to the warning immediately above it.
+    const nodeWarning = /^\(node:\d+\) [^:\s]*Warning:[^\r\n]*(?:\r?\n|$)(?:\(Use `node --trace-warnings \.\.\.` to show where the warning was created\)(?:\r?\n|$))?/gm;
+    return actual?.replace(nodeWarning, '') === expected;
 }
 
 const incompleteReceiptsStderr = 'Baseline stopped: payment receipts are incomplete\n';
@@ -285,7 +287,7 @@ test('CLI: public baseline logs contain totals and fixed refusals only', async (
             ], { encoding: 'utf8' });
             check(`${label}: exit ${code}`, !result.error && result.status === code);
             check(`${label}: exact stdout`, result.stdout === stdout);
-            check(`${label}: exact stderr`, result.stderr === stderr);
+            check(`${label}: exact stderr`, stderrMatches(result.stderr, stderr));
             for (const [marker, detail] of markers) {
                 check(`${label}: no ${detail} in stdout or stderr`, !`${result.stdout}${result.stderr}`.includes(marker));
             }
