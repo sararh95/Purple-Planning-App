@@ -1026,3 +1026,112 @@ test.describe('account edit safety', () => {
         await expect(balanceField(page)).toHaveValue('1000');
     });
 });
+
+test.describe('G2 Clear All Allocations', () => {
+    const month = '2026-12';
+    const monthLabel = 'December 2026';
+    const food = { limit: 100, spent: 0 };
+    const monthly = [
+        { ...food, __docId: 'food_2026-12', id: 'food', category: 'Food', month },
+        { ...food, __docId: 'Food%2520_2026-12', id: 'food', category: 'Food ', month },
+    ];
+    const shared = { ...food, __docId: 'Food', id: 'Food', category: 'Food' };
+    const outside = [
+        shared,
+        { ...food, __docId: 'food_2026-11', id: 'food', category: 'Food', month: '2026-11' },
+        { ...food, __docId: 'food_2027-01', id: 'food', category: 'Food', month: '2027-01' },
+    ];
+    const path = (id: string) => `users/alice/budgets/${id}`;
+    const oldSuccess = 'All budget allocations cleared.';
+    const completion = (page: Page) => page.getByText(/allocations cleared\.|\b\d+ budget allocations? cleared for|\b\d+ deleted, \d+ refused/i);
+
+    async function openBudget(page: Page, budgets: (typeof outside)[number][], finalized = false) {
+        await page.clock.setFixedTime(new Date('2026-12-15T12:00:00'));
+        await openHarness(page, 'budget');
+        await switchUser(page, 'alice');
+        await load(page, 'alice', {
+            budgets,
+            monthlyClosures: finalized ? [{ id: month, status: 'finalized', isClosed: true }] : [],
+        });
+        await expect(page.getByText(monthLabel, { exact: true })).toBeVisible();
+    }
+
+    async function confirmClear(page: Page) {
+        const questions: string[] = [];
+        page.on('dialog', async dialog => {
+            questions.push(dialog.message());
+            await dialog.accept();
+        });
+        await page.getByRole('button', { name: /\bClear All Allocations$/ }).click();
+        return questions;
+    }
+
+    async function storedBudgets(page: Page, ids: string[]) {
+        return page.evaluate(paths => {
+            const firestore = (window as any).firestoreHarness;
+            return {
+                deletes: firestore.writes
+                    .filter((write: { kind: string; path: string }) => write.kind === 'delete' && write.path.startsWith('users/alice/budgets/'))
+                    .map((write: { path: string }) => write.path).sort(),
+                records: paths.map(path => firestore.record(path) ?? null),
+            };
+        }, ids.map(path));
+    }
+
+    test('deletes both dated physical documents and preserves shared and adjacent budgets', async ({ page }) => {
+        const rows = [...outside, ...monthly];
+        await openBudget(page, rows);
+        const questions = await confirmClear(page);
+        const { deletes, records } = await storedBudgets(page, rows.map(row => row.__docId));
+        const messages = await completion(page).allTextContents();
+        console.log(`G2 (a) ${JSON.stringify({ questions, deletes, messages })}`);
+        expect.soft(deletes, 'delete each December physical path once').toEqual(monthly.map(row => path(row.__docId)).sort());
+        expect.soft(records, 'retain shared, November, and January rows').toEqual([...outside, null, null]);
+        expect.soft(questions).toHaveLength(1);
+        expect.soft(questions[0]).toContain(monthLabel);
+        expect.soft(questions[0]).toMatch(/\b2 (?:budget )?(?:categories|allocations)\b/i);
+        expect(messages).toEqual([expect.stringMatching(/\b2 budget allocations cleared for December 2026\b/i)]);
+    });
+
+    test('awaits each delete and reports one deleted and one refused', async ({ page }) => {
+        await openBudget(page, monthly);
+        await page.evaluate(() => (window as any).firestoreHarness.holdWrites());
+        await confirmClear(page);
+        const whilePending = await completion(page).allTextContents();
+        const [accepted, refused] = monthly;
+        const settledAccepted = await page.evaluate(path => (window as any).firestoreHarness.settleWrite(path, true), path(accepted.__docId));
+        const whileOnePending = await completion(page).allTextContents();
+        const settledRefused = await page.evaluate(path => (window as any).firestoreHarness.settleWrite(path, false), path(refused.__docId));
+        await expect(completion(page).first()).toBeVisible();
+        const messages = await completion(page).allTextContents();
+        const { records } = await storedBudgets(page, monthly.map(row => row.__docId));
+        console.log(`G2 (b) ${JSON.stringify({ whilePending, whileOnePending, messages, settledAccepted, settledRefused })}`);
+        expect.soft([settledAccepted, settledRefused]).toEqual([true, true]);
+        expect.soft(whilePending, 'no completion before the writes settle').toEqual([]);
+        expect.soft(whileOnePending, 'no completion after only one write settles').toEqual([]);
+        expect.soft(messages).not.toContain(oldSuccess);
+        expect.soft(messages).toEqual([expect.stringMatching(/\b1 deleted, 1 refused\b/i)]);
+        expect(records).toEqual([null, refused]);
+    });
+
+    test('finds nothing to clear when the month has only a shared default', async ({ page }) => {
+        await openBudget(page, [shared]);
+        const questions = await confirmClear(page);
+        const { deletes, records } = await storedBudgets(page, [shared.__docId]);
+        const messages = await page.getByRole('status').allTextContents();
+        console.log(`G2 (c) ${JSON.stringify({ questions, deletes, messages })}`);
+        expect.soft(deletes).toEqual([]);
+        expect.soft(records).toEqual([shared]);
+        expect(messages).toEqual(expect.arrayContaining([expect.stringMatching(/no budget allocations to clear for December 2026/i)]));
+    });
+
+    test('deletes nothing from any month when December is finalized', async ({ page }) => {
+        const rows = [...outside, ...monthly];
+        await openBudget(page, rows, true);
+        const questions = await confirmClear(page);
+        const { deletes, records } = await storedBudgets(page, rows.map(row => row.__docId));
+        console.log(`G2 (d) ${JSON.stringify({ questions, deletes })}`);
+        expect.soft(deletes).toEqual([]);
+        expect(records).toEqual(rows);
+    });
+});
