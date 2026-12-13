@@ -51,6 +51,7 @@ const BudgetScreen: React.FC = () => {
     const [isAddBudgetModalOpen, setIsAddBudgetModalOpen] = useState(false);
     const [isImportSubsModalOpen, setIsImportSubsModalOpen] = useState(false);
     const [isSaving, setIsSaving] = useState(false); // NEW
+    const [isClearingAllocations, setIsClearingAllocations] = useState(false);
 
     const [setupStarted, setSetupStarted] = useState(false);
     const [editingIncome, setEditingIncome] = useState(false);
@@ -124,16 +125,32 @@ const BudgetScreen: React.FC = () => {
         );
     };
 
-    const handleClearAllAllocations = () => {
-        if (budgets.length === 0) {
-            toast("No budget allocations to clear.");
+    const handleClearAllAllocations = async () => {
+        if (isClearingAllocations) return;
+        const monthBudgets = budgets.filter(budget => budget.month === selectedMonth);
+        if (monthBudgets.length === 0) {
+            toast(`No budget allocations to clear for ${currentMonthLabel}.`);
+            return;
+        }
+        if (isMonthLocked(selectedMonth)) {
+            toast.error(`Cannot clear budget allocations for ${currentMonthLabel} because the month is closed.`);
             return;
         }
 
-        if (window.confirm("⚠️ Clear All Budget Allocations?\n\nThis will delete all budget categories. This action cannot be undone.\n\nAre you sure?")) {
-            // Use ID if available (new schema), fallback to category (old schema)
-            budgets.forEach(b => deleteBudget(b.id || b.category));
-            toast.success("All budget allocations cleared.");
+        const categories = monthBudgets.length === 1 ? 'category' : 'categories';
+        if (!window.confirm(`Delete ${monthBudgets.length} budget ${categories} for ${currentMonthLabel}?\n\nThis action cannot be undone.`)) return;
+
+        setIsClearingAllocations(true);
+        const results = await Promise.allSettled(monthBudgets.map(({ id }) => id ? deleteBudget(id) : false));
+        const deleted = results.filter(result => result.status === 'fulfilled' && result.value).length;
+        const refused = results.length - deleted;
+        setIsClearingAllocations(false);
+
+        if (refused > 0) {
+            toast.error(`${deleted} deleted, ${refused} refused for ${currentMonthLabel}.`);
+        } else {
+            const allocations = deleted === 1 ? 'allocation' : 'allocations';
+            toast.success(`${deleted} budget ${allocations} cleared for ${currentMonthLabel}.`);
         }
     };
 
@@ -1397,7 +1414,8 @@ const BudgetScreen: React.FC = () => {
                         </button>
                         <button
                             onClick={handleClearAllAllocations}
-                            className="w-full py-4 rounded-xl border border-[var(--color-surface-border)] text-slate-500 hover:text-[var(--color-text-main)]/60 dark:hover:text-white hover:bg-slate-50 dark:hover:bg-white/5 font-bold transition-colors flex items-center justify-center gap-2"
+                            disabled={isClearingAllocations}
+                            className="w-full py-4 rounded-xl border border-[var(--color-surface-border)] text-slate-500 hover:text-[var(--color-text-main)]/60 dark:hover:text-white hover:bg-slate-50 dark:hover:bg-white/5 font-bold transition-colors flex items-center justify-center gap-2 disabled:opacity-50"
                         >
                             <span className="material-symbols-outlined text-[18px]">delete_sweep</span> Clear All Allocations
                         </button>
