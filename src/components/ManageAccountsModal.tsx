@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { isLiabilityAccount, isLiabilityType } from '../utils/netWorth';
 import { useNavigate } from 'react-router-dom';
 import { useFinance } from '../context/FinanceContext';
@@ -29,17 +29,46 @@ const ACCOUNT_TYPES: { value: string; label: string; disabled?: boolean }[] = [
     { value: 'investment', label: 'Investment' }
 ];
 
-const ManageAccountsModal: React.FC<ManageAccountsModalProps> = ({ isOpen, onClose, initialView = 'list', allowedTypes, initialEditId }) => {
+// Each open gets a fresh draft. An explicit change of target starts a new draft too.
+const ManageAccountsModal: React.FC<ManageAccountsModalProps> = ({ isOpen, ...props }) => {
+    // Keep the in-flight guard even if the person closes and reopens the dialog.
+    const [isSaving, setIsSaving] = useState(false);
+    return isOpen
+        ? <AccountsEditor key={JSON.stringify([props.initialView ?? 'list', props.initialEditId ?? null])}
+            {...props} isSaving={isSaving} setIsSaving={setIsSaving} />
+        : null;
+};
+
+function accountFormValues(account: Account) {
+    return {
+        balance: isLiabilityAccount(account) ? Math.abs(account.balance) : account.balance,
+        apr: account.apr?.toString() ?? '',
+        minPayment: account.minPayment?.toString() ?? '',
+        dueDate: account.dueDate?.toString() ?? '',
+        frequency: account.frequency || 'monthly' as const,
+        startDate: account.startDate ?? '',
+        installmentsTotal: account.installmentsTotal?.toString() ?? '4',
+        installmentsPaid: account.installmentsPaid?.toString() ?? '1',
+    };
+}
+
+interface AccountsEditorProps extends Omit<ManageAccountsModalProps, 'isOpen'> {
+    isSaving: boolean;
+    setIsSaving: (value: boolean) => void;
+}
+
+const AccountsEditor: React.FC<AccountsEditorProps> = ({ onClose, initialView = 'list', allowedTypes, initialEditId, isSaving, setIsSaving }) => {
     const navigate = useNavigate();
     const { accounts, addAccount, updateAccount, deleteAccount, debts } = useFinance();
-    const [isAdding, setIsAdding] = useState(false);
-    // In flight while an account write is awaited — see handleSubmit.
-    const [isSaving, setIsSaving] = useState(false);
-    const [editingId, setEditingId] = useState<string | null>(null);
+    const defaultType = allowedTypes?.includes('credit_card') ? 'credit_card' : allowedTypes?.[0] ?? 'checking';
+    const [isAdding, setIsAdding] = useState(initialView === 'add' && !initialEditId);
+    const [loadedAccount, setLoadedAccount] = useState<Account | null>(null);
+    const editingId = loadedAccount?.id;
+    const hasOpenedForm = useRef(false);
 
     // New Account State
     const [name, setName] = useState('');
-    const [type, setType] = useState<Account['type']>('checking');
+    const [type, setType] = useState<Account['type']>(defaultType);
     const [balance, setBalance] = useState('');
     const [apr, setApr] = useState('');
     const [minPayment, setMinPayment] = useState('');
@@ -118,55 +147,29 @@ const ManageAccountsModal: React.FC<ManageAccountsModalProps> = ({ isOpen, onClo
     }, [allAccounts, allowedTypes]);
 
 
-    // Helper to load account data into form
-    const loadAccountToForm = (account: Account) => {
-        setEditingId(account.id);
+    const loadAccountToForm = useCallback((account: Account) => {
+        const values = accountFormValues(account);
+        hasOpenedForm.current = true;
+        setLoadedAccount(account);
         setName(account.name);
         setType(account.type);
-        setBalance((isLiabilityAccount(account) ? Math.abs(account.balance) : account.balance).toString());
-        setApr(account.apr?.toString() || '');
-        setMinPayment(account.minPayment?.toString() || '');
-        setDueDate(account.dueDate?.toString() || '');
-
-        // BNPL
-        setFrequency(account.frequency || 'monthly');
-        setStartDate(account.startDate || '');
-        setInstallmentsTotal(account.installmentsTotal?.toString() || '4');
-        setInstallmentsPaid(account.installmentsPaid?.toString() || '1');
-
+        setBalance(values.balance.toString());
+        setApr(values.apr);
+        setMinPayment(values.minPayment);
+        setDueDate(values.dueDate);
+        setFrequency(values.frequency);
+        setStartDate(values.startDate);
+        setInstallmentsTotal(values.installmentsTotal);
+        setInstallmentsPaid(values.installmentsPaid);
         setIsAdding(true);
-    };
+    }, []);
 
-    // Handle Initial View & Allowed Types
+    const initialAccount = initialEditId ? accounts.find(account => account.id === initialEditId) : undefined;
     useEffect(() => {
-        if (isOpen) {
-            // Priority: direct edit ID
-            if (initialEditId) {
-                const acc = accounts.find(a => a.id === initialEditId);
-                if (acc) {
-                    loadAccountToForm(acc);
-                }
-                // Do not execute the rest of init logic if editing
-                return;
-            }
-
-            if (initialView === 'add') {
-                setIsAdding(true);
-            } else {
-                setIsAdding(false);
-            }
-
-            // Set default type
-            if (allowedTypes && allowedTypes.length > 0) {
-                if (allowedTypes.includes('credit_card')) setType('credit_card');
-                else setType(allowedTypes[0]);
-            } else {
-                setType('checking');
-            }
-        }
-    }, [isOpen, initialView, initialEditId, accounts]);
-
-    if (!isOpen) return null;
+        // A direct target may arrive after the dialog opens. Later snapshots
+        // must leave the open draft and its original balance alone.
+        if (!hasOpenedForm.current && initialAccount) loadAccountToForm(initialAccount);
+    }, [initialAccount, loadAccountToForm]);
 
     // Filter Type Options
     const displayedTypes = allowedTypes
@@ -203,7 +206,7 @@ const ManageAccountsModal: React.FC<ManageAccountsModalProps> = ({ isOpen, onClo
         // If liability, user usually enters positive number for "Owed", so we store as negative
         const finalBalance = isLiability && numBalance > 0 ? -numBalance : numBalance;
 
-        const accountData: any = {
+        const accountData: Omit<Account, 'id'> = {
             name,
             type,
             balance: finalBalance,
@@ -229,11 +232,34 @@ const ManageAccountsModal: React.FC<ManageAccountsModalProps> = ({ isOpen, onClo
 
         setIsSaving(true);
         try {
-            if (editingId) {
+            if (loadedAccount) {
+                const original = accountFormValues(loadedAccount);
+                const updates: Partial<Account> = {};
+                if (name !== loadedAccount.name) updates.name = name;
+                if (type !== loadedAccount.type) {
+                    updates.type = type;
+                    updates.icon = accountData.icon;
+                    updates.color = accountData.color;
+                }
+                if (isLiability) {
+                    if (apr !== original.apr) updates.apr = accountData.apr;
+                    if (minPayment !== original.minPayment && accountData.minPayment !== undefined) updates.minPayment = accountData.minPayment;
+                    if (dueDate !== original.dueDate && accountData.dueDate !== undefined) updates.dueDate = accountData.dueDate;
+                }
+                if (type === 'bnpl') {
+                    if (frequency !== original.frequency) updates.frequency = accountData.frequency;
+                    if (startDate !== original.startDate) updates.startDate = accountData.startDate;
+                    if (installmentsTotal !== original.installmentsTotal) updates.installmentsTotal = accountData.installmentsTotal;
+                    if (installmentsPaid !== original.installmentsPaid) updates.installmentsPaid = accountData.installmentsPaid;
+                }
+                // Compare the displayed amount, since a legacy liability can
+                // show its absolute value while storing a signed balance.
+                const balanceChanged = Math.round(numBalance * 100) !== Math.round(original.balance * 100);
+                if (balanceChanged) updates.balance = finalBalance;
                 // Bail before the reset: a refused edit used to clear the form
                 // and close the modal, so whatever was typed was gone with
                 // nothing saved. updateAccount has already reported why.
-                if (!await updateAccount(editingId, accountData)) return;
+                if (!await updateAccount(loadedAccount.id, updates, balanceChanged ? loadedAccount.balance : undefined)) return;
             } else {
                 // Gated for the same reason as the edit branch above: a refused
                 // create used to wipe the form while the linked debt was written
@@ -255,19 +281,14 @@ const ManageAccountsModal: React.FC<ManageAccountsModalProps> = ({ isOpen, onClo
 
     const resetForm = () => {
         setIsAdding(false);
-        setEditingId(null);
+        setLoadedAccount(null);
         setName('');
         setBalance('');
         setApr('');
         setMinPayment('');
         setDueDate('');
 
-        if (allowedTypes && allowedTypes.length > 0) {
-            if (allowedTypes.includes('credit_card')) setType('credit_card');
-            else setType(allowedTypes[0]);
-        } else {
-            setType('checking');
-        }
+        setType(defaultType);
 
         // BNPL Reset
         setFrequency('monthly');
@@ -554,7 +575,11 @@ const ManageAccountsModal: React.FC<ManageAccountsModalProps> = ({ isOpen, onClo
                         <div className="space-y-4">
                             {!isAdding && (
                                 <button
-                                    onClick={() => setIsAdding(true)}
+                                    onClick={() => {
+                                        hasOpenedForm.current = true;
+                                        resetForm();
+                                        setIsAdding(true);
+                                    }}
                                     className="w-full py-4 rounded-xl border border-dashed border-[var(--color-surface-border)] text-[var(--color-text-muted)] hover:text-primary hover:border-primary hover:bg-primary/5 transition-all text-sm font-bold flex items-center justify-center gap-2 group"
                                 >
                                     <span className="material-symbols-outlined group-hover:scale-110 transition-transform">add_circle</span>

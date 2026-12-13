@@ -31,6 +31,7 @@ import { cashAvailability } from '../utils/cashAvailability';
 import { isLiabilityAccount } from '../utils/netWorth';
 import { finalizeMonthCommand, reopenMonthCommand, saveMonthDraftCommand } from '../services/monthClosure';
 import { correctDebtBalanceCommand, editDebtCommand, graduateStudentLoanCommand, type DebtDetailsEdit } from '../services/debtCorrection';
+import { editAccountBalanceCommand } from '../services/accountEdit';
 import type { UserSettings } from '../utils/settingsMapping';
 import { subscriptionPaymentStatus, subscriptionPaymentCategory, subscriptionOwnsPayment } from '../utils/subscriptionMatching';
 import { dashboardBudgets } from '../utils/dashboardData';
@@ -82,7 +83,7 @@ interface FinanceContextType extends FinanceState {
     setBudgetStrategy: (strategy: string) => Promise<boolean>;
     setBudgetActive: (active: boolean) => Promise<boolean>;
     addAccount: (account: Account) => Promise<boolean>;
-    updateAccount: (id: string, updates: Partial<Account>) => Promise<boolean>;
+    updateAccount: (id: string, updates: Partial<Account>, expectedBalance?: number) => Promise<boolean>;
     deleteAccount: (id: string) => void;
     addSubscription: (sub: Subscription) => Promise<boolean>;
     changeSubscriptionLifecycle: (id: string, action: SubscriptionLifecycleAction) => Promise<boolean>;
@@ -943,40 +944,19 @@ const FinanceSession: React.FC<{ children: ReactNode }> = ({ children }) => {
         return saveData('accounts', account);
     };
 
-    const updateAccount = async (id: string, updates: Partial<Account>): Promise<boolean> => {
-        // Kept as an existence check even though nothing reads the account any
-        // more: it used to be merged with `updates` to decide whether the account
-        // had BECOME a liability and needed a debt minted for it. Editing an
-        // account that is not there should still say so rather than write one.
+    const updateAccount = async (id: string, updates: Partial<Account>, expectedBalance?: number): Promise<boolean> => {
+        if (!user) return false;
+        if (updates.balance !== undefined) {
+            return commitWrite(editAccountBalanceCommand(db, user.uid, id, updates, expectedBalance), 'update account', true);
+        }
+
         if (!accounts.some(a => a.id === id)) {
             console.error('updateAccount: Account not found');
             return false;
         }
 
-        // FIXED: Use patchData for the write to prevent overwrites
-        //
-        // Reported rather than swallowed. The note that used to be here — about
-        // skipping the linked-debt sync when the account write was refused — went
-        // with the sync itself; see below.
-        if (!await patchData('accounts', id, updates)) return false;
-
-        // DEBT_SPEC Part 6: the two AUTO-SYNC branches that used to live here —
-        // "CASE 1: Debt Exists -> Update it" and "CASE 2: No Debt, but Account is
-        // now a Liability -> Create it" — are gone with the mirror itself.
-        //
-        // They copied name, balance, apr, minPayment, dueDate, type, colour and
-        // the four BNPL fields from an account onto its paired debt on every
-        // edit, as an ungated companion write (BL-O77): the account write had
-        // already landed, so a failure here left the two disagreeing with no way
-        // back. One record cannot disagree with itself.
-        //
-        // Accounts are assets now, so there is nothing on one that a debt wants.
-        // Legacy mirrors are handled by `reconcileAccountDebtMirrors`; until a
-        // user runs it, their existing pair simply stops being synced — which is
-        // harmless, because `ManageAccountsModal` hides liability accounts and
-        // sends that row to the Debt Manager, so there is no longer a screen
-        // that can edit one.
-        return true;
+        // Retired account/debt mirrors are handled by reconcileAccountDebtMirrors.
+        return Object.keys(updates).length === 0 || patchData('accounts', id, updates);
     };
 
     const deleteAccount = (id: string) => {
