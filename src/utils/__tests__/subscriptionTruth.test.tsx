@@ -70,6 +70,7 @@ const path = (name: string) => 'users/subscription-qa/' + name;
 const sub = (over: Partial<Subscription> = {}): Subscription => ({ id: 'stream', name: 'Stream', cost: 15, category: 'Entertainment',
     renewalDate: '2026-11-20', startDate: '2026-11-20', frequency: 'Monthly', renewalType: 'Automatic', usage: 'High', logoText: 'S', logoColor: '#fff', logoBg: '#000', ...over });
 const payment = (over: Partial<Transaction> = {}): Transaction => ({ id: 'paid', amount: 15, category: 'Stream', description: 'Stream', type: 'expense', date: '2026-11-05', linkedSubscriptionId: 'stream', linkedSubscriptionDate: '2026-11-20', ...over });
+const checkingPayer = { kind: 'account', id: 'checking' } as const;
 function deliver(name: string, rows: any[]) {
     for (const row of rows) io.records.set(path(name + '/' + row.id), row);
     for (const listener of io.listeners.filter(l => l.target.path === path(name))) listener.next({
@@ -80,6 +81,7 @@ function boot(subscription: Subscription, transactions: Transaction[] = [], budg
     render();
     for (const listener of io.listeners) listener.next({ docs: [], empty: true, exists: () => false, metadata: { fromCache: false } });
     deliver('subscriptions', [subscription]); deliver('transactions', transactions); deliver('budgets', budgets);
+    deliver('accounts', [{ id: 'checking', name: 'Checking', type: 'checking', balance: 2000 }]);
     render();
 }
 async function offers() { render(); await vi.advanceTimersByTimeAsync(2100); render(); return finance.pendingRecurringConfirmations; }
@@ -110,7 +112,7 @@ describe('subscription truth regressions', () => {
         boot(sub({ cost: 15.01, startDate: '2026-11-02', renewalDate: '2026-11-02', autoPayEnabled: true }),
             [payment({ amount: 10, date: '2026-11-01', linkedSubscriptionDate: undefined })]);
         expect(await offers()).toMatchObject([{ date: '2026-11-02', remaining: 5.01 }]);
-        await finance.confirmRecurringTransaction('stream', '2026-11-02');
+        await finance.confirmRecurringTransaction('stream', '2026-11-02', checkingPayer);
         const rows = [...io.records.entries()].filter(([key]) => key.startsWith(path('transactions/'))).map(([, value]) => value);
         const edited = saved(); runner.slots.forEach(slot => slot.cleanup?.()); runner.slots = []; io.listeners = [];
         boot(edited, rows);
@@ -126,7 +128,7 @@ describe('subscription truth regressions', () => {
             [payment({ amount: 10, date: '2026-11-01', linkedSubscriptionDate: undefined })]);
         vi.setSystemTime(new Date(2026, 10, 10, 12));
         expect(await offers()).toMatchObject([{ date: '2026-11-02', remaining: 5.01 }, { date: '2026-11-09', remaining: 15.01 }]);
-        await finance.confirmRecurringTransaction('stream', '2026-11-02');
+        await finance.confirmRecurringTransaction('stream', '2026-11-02', checkingPayer);
         const rows = [...io.records.entries()].filter(([key]) => key.startsWith(path('transactions/'))).map(([, value]) => value);
         const edited = saved(); runner.slots.forEach(slot => slot.cleanup?.()); runner.slots = []; io.listeners = [];
         boot(edited, rows);
@@ -182,14 +184,14 @@ describe('subscription truth regressions', () => {
     });
     it('BL-O215 auto-pay uses the imported Stream budget category', async () => {
         boot(sub({ startDate: '2026-11-02', renewalDate: '2026-11-02', autoPayEnabled: true }), [], [{ id: 'stream-budget', category: 'Stream', month: '2026-11', limit: 15, spent: 0 }]);
-        await offers(); await finance.confirmRecurringTransaction('stream', '2026-11-02');
+        await offers(); await finance.confirmRecurringTransaction('stream', '2026-11-02', checkingPayer);
         const rows = [...io.records.entries()].filter(([key]) => key.startsWith(path('transactions/'))).map(([,value]) => value);
         expect(rows).toMatchObject([{ category: 'Stream', amount: 15, linkedSubscriptionDate: '2026-11-02' }]);
     });
     it('BL-O216 confirming the newer weekly bill still offers the older unpaid bill after reload', async () => {
         boot(sub({ startDate: '2026-10-26', renewalDate: '2026-10-26', frequency: 'Weekly', autoPayEnabled: true }));
         expect(await offers()).toHaveLength(2);
-        await finance.confirmRecurringTransaction('stream', '2026-11-02');
+        await finance.confirmRecurringTransaction('stream', '2026-11-02', checkingPayer);
         const txs = [...io.records.entries()].filter(([key]) => key.startsWith(path('transactions/'))).map(([,value]) => value);
         const edited = saved(); runner.slots.forEach(slot => slot.cleanup?.()); runner.slots = []; io.listeners = [];
         boot(edited, txs);
@@ -199,7 +201,7 @@ describe('subscription truth regressions', () => {
         boot(sub({ cost: 15.01, startDate: '2026-11-02', renewalDate: '2026-11-02', autoPayEnabled: true, lastAutoPaidDate: '2026-11-02' }),
             [payment({ id: 'subscription_stream_2026-11-02', amount: 10, linkedSubscriptionDate: '2026-11-02', date: '2026-11-02' })]);
         expect(await offers()).toMatchObject([{ date: '2026-11-02', remaining: 5.01 }]);
-        await Promise.all([finance.confirmRecurringTransaction('stream', '2026-11-02'), finance.confirmRecurringTransaction('stream', '2026-11-02')]);
+        await Promise.all([finance.confirmRecurringTransaction('stream', '2026-11-02', checkingPayer), finance.confirmRecurringTransaction('stream', '2026-11-02', checkingPayer)]);
         const rows = [...io.records.entries()].filter(([key]) => key.startsWith(path('transactions/'))).map(([,value]) => value);
         expect(rows).toHaveLength(2);
         expect(rows.map(row => row.amount).sort((a,b) => a-b)).toEqual([5.01, 10]);
@@ -254,7 +256,7 @@ describe('subscription truth regressions', () => {
     it('BL-O216 simultaneous confirmations use one transaction identity and paid occurrences are no longer offered', async () => {
         boot(sub({ startDate: '2026-11-02', renewalDate: '2026-11-02', autoPayEnabled: true }));
         await offers();
-        await Promise.all([finance.confirmRecurringTransaction('stream', '2026-11-02'), finance.confirmRecurringTransaction('stream', '2026-11-02')]);
+        await Promise.all([finance.confirmRecurringTransaction('stream', '2026-11-02', checkingPayer), finance.confirmRecurringTransaction('stream', '2026-11-02', checkingPayer)]);
         const rows = [...io.records.entries()].filter(([key]) => key.startsWith(path('transactions/'))).map(([,value]) => value);
         expect(rows).toMatchObject([{ amount: 15, id: 'subscription_stream_2026-11-02' }]);
         deliver('transactions', rows); render(); expect(await offers()).toHaveLength(0);
@@ -267,7 +269,7 @@ describe('subscription truth regressions', () => {
             payment({ id: 'subscription_stream_2026-11-02_2_1000', amount: 5.01, date: '2026-11-02', linkedSubscriptionDate: '2026-11-02' })
         ]);
         expect(await offers()).toMatchObject([{ remaining: 5.01 }]);
-        await finance.confirmRecurringTransaction('stream', '2026-11-02');
+        await finance.confirmRecurringTransaction('stream', '2026-11-02', checkingPayer);
         const rows = [...io.records.entries()].filter(([key]) => key.startsWith(path('transactions/'))).map(([,value]) => value);
         expect(rows).toHaveLength(3);
         deliver('transactions', rows); render(); expect(await offers()).toHaveLength(0);
