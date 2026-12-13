@@ -5,7 +5,7 @@ const observers: { target: Target; next: Function; error?: Function; active: boo
 const records = new Map<string, any>();
 const writes: any[] = [];
 let holdWrites = false;
-const pendingWrites: { resolve: Function; reject: Function; rollback: Function }[] = [];
+const pendingWrites: { path: string; resolve: Function; reject: Function; rollback: Function }[] = [];
 export const deleteField = () => ({ __deleteField: true });
 export const collection = (_db: unknown, ...parts: string[]) => ({ path: parts.join('/') });
 export const doc = collection;
@@ -31,7 +31,7 @@ function write(kind: string, target: Target, value?: any) {
         for (const key of Object.keys(next)) if (next[key]?.__deleteField) delete next[key];
         records.set(target.path, next);
     }
-    if (holdWrites) return new Promise<void>((resolve, reject) => pendingWrites.push({ resolve, reject, rollback: () => before === undefined ? records.delete(target.path) : records.set(target.path, before) }));
+    if (holdWrites) return new Promise<void>((resolve, reject) => pendingWrites.push({ path: target.path, resolve, reject, rollback: () => before === undefined ? records.delete(target.path) : records.set(target.path, before) }));
     return Promise.resolve();
 }
 export const setDoc = (target: Target, value: any) => write('set', target, value);
@@ -71,6 +71,17 @@ export const runTransaction = (_db: any, callback: any) => {
     writes,
     holdWrites: () => { holdWrites = true; },
     settleWrites: (success: boolean) => { holdWrites = false; for (const pending of pendingWrites.splice(0)) { if (success) pending.resolve(); else { pending.rollback(); pending.reject(new Error('Synthetic refused write')); } } },
+    settleWrite(path: string, success: boolean) {
+        const index = pendingWrites.findIndex(pending => pending.path === path);
+        if (index === -1) return false;
+        const [pending] = pendingWrites.splice(index, 1);
+        if (success) pending.resolve();
+        else {
+            pending.rollback();
+            pending.reject(new Error('Synthetic refused write'));
+        }
+        return true;
+    },
     seed: (path: string, value: any) => records.set(path, value),
     record: (path: string) => records.get(path),
     subscriptions: () => observers.filter(o => o.active).map(o => o.target),
