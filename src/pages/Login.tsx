@@ -114,6 +114,7 @@ const LoginScreen: React.FC = () => {
 
                     {/* Email/Pass Form */}
                     <form onSubmit={handleEmailPasswordSubmit} className="space-y-5">
+                        {!isLogin && <p className="text-sm text-[var(--color-text-muted)]">Sign-up is by invitation. Invited people sign up with Google.</p>}
                         <div className="space-y-2">
                             <label className="text-xs font-bold text-[var(--color-text-muted)] uppercase tracking-wider">Email address</label>
                             <input

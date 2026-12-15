@@ -1,4 +1,5 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
+import { FirebaseError } from 'firebase/app';
 import { User, signInWithPopup, signOut, onAuthStateChanged, createUserWithEmailAndPassword, signInWithEmailAndPassword, sendPasswordResetEmail, sendEmailVerification } from 'firebase/auth';
 import { auth, googleProvider } from '../config/firebase';
 import toast from 'react-hot-toast';
@@ -14,6 +15,14 @@ interface AuthContextType {
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
+const signupRefusal = 'Sign-up is by invitation only.';
+
+function isSignupRefusal(error: unknown): boolean {
+    return error instanceof FirebaseError
+        && (error.code === 'auth/blocking-function-error-response' || error.code === 'auth/internal-error')
+        && /"message"\s*:\s*"Sign-up is by invitation only\."/.test(error.message)
+        && /"status"\s*:\s*"PERMISSION_DENIED"/.test(error.message);
+}
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
     const [user, setUser] = useState<User | null>(null);
@@ -56,7 +65,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             setUser(currentUser);
             setLoading(false);
             if (currentUser) {
-                if (import.meta.env.DEV) console.log("Auth: User signed in:", currentUser.email);
+                if (import.meta.env.DEV) console.log("Auth: User signed in");
             } else {
                 if (import.meta.env.DEV) console.log("Auth: User currently signed out");
             }
@@ -68,17 +77,18 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         try {
             await signInWithPopup(auth, googleProvider);
         } catch (error: any) {
-            if (import.meta.env.DEV) console.error("Error signing in with Google", error);
+            if (import.meta.env.DEV) console.error("Error signing in with Google");
 
             // User-friendly error message
-            if (error.code === 'auth/popup-closed-by-user') {
+            if (isSignupRefusal(error)) {
+                toast.error(signupRefusal);
+            } else if (error.code === 'auth/popup-closed-by-user') {
                 toast.error('Sign-in cancelled');
             } else if (error.code === 'auth/popup-blocked') {
                 toast.error('Pop-up blocked. Please allow pop-ups and try again.');
             } else {
                 toast.error('Failed to sign in. Please try again.');
             }
-            throw error;
         }
     };
 
@@ -87,7 +97,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             await signInWithEmailAndPassword(auth, email, password);
             toast.success('Welcome back!');
         } catch (error: any) {
-            if (import.meta.env.DEV) console.error("Error signing in with email", error);
+            if (import.meta.env.DEV) console.error("Error signing in with email");
 
             // User-friendly error messages
             if (error.code === 'auth/invalid-credential' || error.code === 'auth/wrong-password') {
@@ -108,14 +118,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             const cred = await createUserWithEmailAndPassword(auth, email, password);
             toast.success('Account created successfully!');
             // Fire-and-forget: signup must not fail because the email did.
-            sendEmailVerification(cred.user).catch((e) => {
-                if (import.meta.env.DEV) console.warn('Verification email failed', e);
+            sendEmailVerification(cred.user).catch(() => {
+                if (import.meta.env.DEV) console.warn('Verification email failed');
             });
         } catch (error: any) {
-            if (import.meta.env.DEV) console.error("Error creating account", error);
+            if (import.meta.env.DEV) console.error("Error creating account");
 
             // User-friendly error messages
-            if (error.code === 'auth/email-already-in-use') {
+            if (isSignupRefusal(error)) {
+                toast.error(signupRefusal);
+            } else if (error.code === 'auth/email-already-in-use') {
                 toast.error('An account with this email already exists');
             } else if (error.code === 'auth/weak-password') {
                 toast.error('Password should be at least 6 characters');
@@ -133,7 +145,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             await sendPasswordResetEmail(auth, email);
             toast.success('Password reset email sent. Check your inbox!');
         } catch (error: any) {
-            if (import.meta.env.DEV) console.error('Error sending reset email', error);
+            if (import.meta.env.DEV) console.error('Error sending reset email');
             if (error.code === 'auth/invalid-email') {
                 toast.error('Invalid email address');
             } else {
@@ -149,8 +161,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             clearLocalStorage();
             await signOut(auth);
             setUser(null); // Explicitly clear user state to prevent race conditions in Login page redirect
-        } catch (error) {
-            if (import.meta.env.DEV) console.error("Error signing out", error);
+        } catch {
+            if (import.meta.env.DEV) console.error("Error signing out");
             toast.error('Failed to sign out. Please try again.');
         }
     };

@@ -351,3 +351,25 @@ describe('BNPL ownership cannot be forged through overlapping rules', () => {
         await assertFails(setDoc(doc(anon, `users/${ALICE}/debts/card/bnpl_plans/anonymous`), { userId: ALICE }));
     });
 });
+
+describe('sign-up invites are server-only', () => {
+    for (const [label, getClient] of [['signed-in', () => alice], ['signed-out', () => anon]]) {
+        for (const seeded of [true, false]) {
+            test(`${label} clients cannot get, list, create, update, or delete ${seeded ? 'seeded' : 'absent'} sign-up invites`, async () => {
+                const path = '_signupAllow/x';
+                await testEnv.withSecurityRulesDisabled(async context => {
+                    const ref = doc(context.firestore(), path);
+                    if (seeded) await setDoc(ref, { active: true });
+                    else await deleteDoc(ref);
+                });
+                const client = getClient();
+                const ref = doc(client, path);
+                await assertFails(getDoc(ref));
+                await assertFails(getDocs(collection(client, '_signupAllow')));
+                await assertFails(setDoc(ref, { active: false }));
+                await assertFails(updateDoc(ref, { active: false }));
+                await assertFails(deleteDoc(ref));
+            });
+        }
+    }
+});
