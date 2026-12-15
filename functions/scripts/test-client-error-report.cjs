@@ -35,7 +35,8 @@ async function reset(t, start = time) {
     const uid = `a1-unit-fixture-${++sequence}`;
     const user = userCounter(uid);
     await globalCounter.delete();
-    const clock = t.mock.method(Date, 'now', () => start);
+    const { clientErrorClock } = require('../lib/clientErrors');
+    const clock = t.mock.method(clientErrorClock, 'now', () => start);
     const log = t.mock.method(logger, 'write', () => {});
     const previousSwitch = process.env.CLIENT_ERROR_REPORTS_ENABLED;
     process.env.CLIENT_ERROR_REPORTS_ENABLED = 'true';
@@ -188,11 +189,12 @@ test('A1 keeps pre-seeded global count at 200 with no write and no duplicate cap
 });
 
 test('A1 accepts exactly one of two parallel callers at global count 199 using one transaction per call', async t => {
-    const { uid, user, log } = await reset(t);
+    const parallelTime = time + 2 * oneDay;
+    const { uid, user, log } = await reset(t, parallelTime);
     const second = `${uid}-second`;
     const otherCounter = userCounter(second);
     t.after(() => otherCounter.delete());
-    await globalCounter.set({ day: utcDay(time), count: 199 });
+    await globalCounter.set({ day: utcDay(parallelTime), count: 199 });
     const transactions = t.mock.method(db, 'runTransaction');
     const results = await Promise.all([endpoint().run(request(uid)), endpoint().run(request(second))]);
     assert.equal(results.filter(result => result.accepted).length, 1);
@@ -204,7 +206,7 @@ test('A1 accepts exactly one of two parallel callers at global count 199 using o
 });
 
 test('A1 keeps using the same per-user counter after Clear data and Delete account', async t => {
-    const { uid, user } = await reset(t);
+    const { uid, user } = await reset(t, time + 3 * oneDay);
     await admin.auth().createUser({ uid });
     assert.deepEqual(await endpoint().run(request(uid)), { accepted: true });
     await clearMyData.run(request(uid));
@@ -233,7 +235,7 @@ test('A1 is silent when the server switch is false or missing', async t => {
 });
 
 test('A1 reports unexpected transaction failure in fixed words without logging the error', async t => {
-    const { uid, log } = await reset(t);
+    const { uid, log } = await reset(t, time + 4 * oneDay);
     t.mock.method(db, 'runTransaction', async () => { throw new Error(`${insideMarker}_INTERNAL`); });
     await assert.rejects(endpoint().run(request(uid)), { code: 'internal', message: 'Could not record the client error.' });
     assert.deepEqual(logged(log), [{

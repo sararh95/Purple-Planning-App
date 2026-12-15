@@ -22,6 +22,8 @@ const text: Record<ClientErrorReport['code'], string> = {
 
 let dailyLimit = { day: '', global: false, users: new Set<string>() };
 
+export const clientErrorClock = { now: () => Date.now() };
+
 type Reservation =
     | { accepted: false; limit: 'global' | 'user' | 'past' }
     | { accepted: true; reachedGlobalCap: boolean };
@@ -41,7 +43,7 @@ export const reportClientError = onCall(
         }
 
         try {
-            const now = Date.now();
+            const now = clientErrorClock.now();
             const day = new Date(now).toISOString().slice(0, 10);
             const userKey = createHash('sha256').update(`pp-client-errors:${uid}`).digest('hex');
             if (dailyLimit.day !== day) dailyLimit = { day, global: false, users: new Set<string>() };

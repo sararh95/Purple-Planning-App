@@ -1,4 +1,5 @@
 const assert = require('node:assert/strict');
+const { copyFileSync } = require('node:fs');
 
 const project = 'demo-purple-planning';
 const positiveText = 'A page\'s code file failed to load.';
@@ -142,6 +143,8 @@ async function testHttp() {
     }
     const control = await call({ data: validReport });
     assert.deepEqual(control, { status: 200, json: { result: { accepted: true } } }, 'accepted log positive control');
+    // The CLI can remove its original debug file as part of emulator shutdown.
+    if (process.env.A1_FIREBASE_DEBUG_COPY) copyFileSync('firebase-debug.log', process.env.A1_FIREBASE_DEBUG_COPY);
     console.log(`A1 HTTP PASS: framework and App Check checks, rejected fixtures, and ${count + 1} accepted contract fixtures`);
 }
 

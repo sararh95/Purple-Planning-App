@@ -19,6 +19,9 @@ function scan(captureFile, debugFile) {
         const seen = (capture + '\n' + debug).split(/\r?\n/).some(line => line.includes(message) && line.includes(marker));
         console.log(`A1 framework warning: ${message} ${seen ? 'observed' : 'absent'}`);
     }
+    for (const line of capture.split(/\r?\n/)) {
+        if (/^(ok \d+ - A1 |A1 HTTP PASS:)/.test(line)) console.log(line);
+    }
     console.log('A1 log scan PASS: accepted report found; in-envelope canaries absent from both logs');
 }
 
@@ -26,21 +29,27 @@ function run() {
     fs.mkdirSync('.client-error-logs', { recursive: true });
     const folder = fs.mkdtempSync(path.join('.client-error-logs', 'run-'));
     const capture = path.join(folder, 'emulator.log');
+    const debugCopy = path.join(folder, 'firebase-debug.log');
     const fd = fs.openSync(capture, 'wx');
     let result;
     try {
-        const command = 'firebase emulators:exec --only functions,firestore,auth,storage --project demo-purple-planning "node --test functions/scripts/test-client-error-report.cjs && node functions/scripts/test-client-error-http.cjs"';
+        const command = 'firebase emulators:exec --debug --only functions,firestore,auth,storage --project demo-purple-planning "node --test --test-reporter=tap functions/scripts/test-client-error-report.cjs && node functions/scripts/test-client-error-http.cjs"';
         result = spawnSync(command, {
             shell: true,
             stdio: ['ignore', fd, fd],
-            env: { ...process.env, FUNCTIONS_DISCOVERY_TIMEOUT: '120', CLIENT_ERROR_REPORTS_ENABLED: 'true' },
+            env: {
+                ...process.env,
+                FUNCTIONS_DISCOVERY_TIMEOUT: '120',
+                CLIENT_ERROR_REPORTS_ENABLED: 'true',
+                A1_FIREBASE_DEBUG_COPY: debugCopy,
+            },
         });
     } finally {
         fs.closeSync(fd);
     }
     if (result.error) throw result.error;
     assert.equal(result.status, 0, `A1 emulator checks failed; see ${capture}`);
-    scan(capture, 'firebase-debug.log');
+    scan(capture, fs.existsSync('firebase-debug.log') ? 'firebase-debug.log' : debugCopy);
 }
 
 try {
