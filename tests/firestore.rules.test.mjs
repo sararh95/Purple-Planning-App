@@ -373,3 +373,19 @@ describe('sign-up invites are server-only', () => {
         }
     }
 });
+
+describe('A1 client error counters are server-only', () => {
+    for (const path of ['_clientErrorLimits/seeded-a1-counter', '_clientErrorBudget/global']) {
+        test(`a signed-in client cannot read or write ${path}`, async () => {
+            assert.equal(process.env.GCLOUD_PROJECT, 'demo-purple-planning');
+            assert.match(process.env.FIRESTORE_EMULATOR_HOST || '', /^(localhost|127\.0\.0\.1):\d+$/);
+            const ref = doc(alice, path);
+            await testEnv.withSecurityRulesDisabled(async context => {
+                await setDoc(doc(context.firestore(), path), { day: '2035-06-15', count: 1 });
+            });
+            await assertFails(getDoc(ref));
+            await assertFails(setDoc(ref, { day: '2035-06-15', count: 0 }));
+            await assertFails(deleteDoc(ref));
+        });
+    }
+});
