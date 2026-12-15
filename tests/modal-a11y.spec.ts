@@ -1,4 +1,5 @@
 import { test, expect, Page } from '@playwright/test';
+import { createEmulatorAccount } from './helpers/finance-emulator';
 
 /**
  * Guards the shared <Modal> shell (src/components/modals/Modal.tsx).
@@ -10,16 +11,17 @@ import { test, expect, Page } from '@playwright/test';
  */
 
 /**
- * Signs up a throwaway user and lands on Expenses, whose "Add Expense" button
+ * Signs in a throwaway user and lands on Expenses, whose "Add Expense" button
  * opens AddExpenseModal — one of the migrated dialogs. (Goals' "Create New
  * Goal" is an inline panel, not a modal, so it is not a valid target here.)
  */
 async function signUpAndGoToExpenses(page: Page) {
     const email = `modal-a11y-${Date.now()}@example.com`;
+    const password = 'modal-a11y-pw-123';
     await page.goto('/');
-    await page.getByRole('button', { name: 'Create Account', exact: true }).first().click();
+    await createEmulatorAccount(page, email, password);
     await page.getByPlaceholder('name@example.com').fill(email);
-    await page.getByPlaceholder('••••••••').fill('modal-a11y-pw-123');
+    await page.getByPlaceholder('••••••••').fill(password);
     await page.locator('button[type="submit"]').click();
     await page.waitForURL(/#\/dashboard/, { timeout: 30000 });
     await page.goto('/#/expenses');

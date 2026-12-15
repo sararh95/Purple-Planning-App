@@ -1,4 +1,5 @@
 import { expect, Page } from '@playwright/test';
+import { createEmulatorAccount } from './finance-emulator';
 
 /**
  * Shared setup for the BNPL specs. Extracted when the third spec needed the
@@ -18,10 +19,12 @@ export const firstOfThisMonth = (): string => {
 
 /** A throwaway account per test — the emulator state is shared between them. */
 export const signUp = async (page: Page, prefix = 'bnpl') => {
+    const email = `${prefix}-${Date.now()}@example.com`;
+    const password = 'bnpl-test-pw-123';
     await page.goto('/');
-    await page.getByRole('button', { name: 'Create Account', exact: true }).first().click();
-    await page.getByPlaceholder('name@example.com').fill(`${prefix}-${Date.now()}@example.com`);
-    await page.getByPlaceholder('••••••••').fill('bnpl-test-pw-123');
+    await createEmulatorAccount(page, email, password);
+    await page.getByPlaceholder('name@example.com').fill(email);
+    await page.getByPlaceholder('••••••••').fill(password);
     await page.locator('button[type="submit"]').click();
     await page.waitForURL(/#\/dashboard/, { timeout: 30000 });
 };

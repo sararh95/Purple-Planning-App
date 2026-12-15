@@ -1,12 +1,13 @@
 import { test, expect } from '@playwright/test';
+import { createEmulatorAccount } from './helpers/finance-emulator';
 
 /**
  * Hermetic Chrome smoke test — runs the REAL app against the Firebase
  * emulators (never production). playwright.config.ts boots both the
  * emulators and `vite --mode emulator` with VITE_SKIP_ONBOARDING=true.
  *
- * No credentials needed: each run signs up a fresh throwaway user in the
- * Auth emulator; all data evaporates when the emulators stop.
+ * Each run creates a fresh throwaway user in the Auth emulator and signs in
+ * through the app. The emulator data is discarded when it stops.
  */
 
 test('login screen renders with both auth paths', async ({ page }) => {
@@ -22,8 +23,7 @@ test('signup → dashboard → navigate core pages', async ({ page }) => {
 
     await page.goto('/');
 
-    // Toggle to "Create Account" mode (the toggle button, not the submit)
-    await page.getByRole('button', { name: 'Create Account', exact: true }).first().click();
+    await createEmulatorAccount(page, email, password);
     await page.getByPlaceholder('name@example.com').fill(email);
     await page.getByPlaceholder('••••••••').fill(password);
     await page.locator('button[type="submit"]').click();
@@ -93,9 +93,9 @@ test('account deletion: full lifecycle — signup, delete, gone forever', async 
     const email = `doomed-${Date.now()}@example.com`;
     const password = 'doomed-account-pw-123';
 
-    // Create the account through the real UI
+    // Sign in to a fresh emulator account through the app.
     await page.goto('/');
-    await page.getByRole('button', { name: 'Create Account', exact: true }).first().click();
+    await createEmulatorAccount(page, email, password);
     await page.getByPlaceholder('name@example.com').fill(email);
     await page.getByPlaceholder('••••••••').fill(password);
     await page.locator('button[type="submit"]').click();
@@ -135,10 +135,11 @@ test.describe('mobile viewport (375×812)', () => {
         await page.goto('/');
         await expect(page.getByRole('heading', { name: 'Welcome Back' })).toBeVisible();
 
-        // Full signup flow on mobile
-        await page.getByRole('button', { name: 'Create Account', exact: true }).first().click();
-        await page.getByPlaceholder('name@example.com').fill(`mobile-${Date.now()}@example.com`);
-        await page.getByPlaceholder('••••••••').fill('mobile-smoke-pw-123');
+        const email = `mobile-${Date.now()}@example.com`;
+        const password = 'mobile-smoke-pw-123';
+        await createEmulatorAccount(page, email, password);
+        await page.getByPlaceholder('name@example.com').fill(email);
+        await page.getByPlaceholder('••••••••').fill(password);
         await page.locator('button[type="submit"]').click();
         await page.waitForURL(/#\/dashboard/, { timeout: 30000 });
         await expect(page.getByText('Financial Calendar')).toBeVisible({ timeout: 15000 });

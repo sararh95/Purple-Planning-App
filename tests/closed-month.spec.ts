@@ -1,4 +1,5 @@
 import { test, expect, Page, APIRequestContext } from '@playwright/test';
+import { createEmulatorAccount } from './helpers/finance-emulator';
 
 /**
  * Guards the compound-mutation fix — the most severe defect in the
@@ -24,7 +25,6 @@ import { test, expect, Page, APIRequestContext } from '@playwright/test';
  */
 
 const PROJECT = 'demo-purple-planning';
-const AUTH = `http://${process.env.FIREBASE_AUTH_EMULATOR_HOST || '127.0.0.1:9099'}/identitytoolkit.googleapis.com/v1`;
 const FS = `http://${process.env.FIRESTORE_EMULATOR_HOST || '127.0.0.1:8080'}/v1/projects/${PROJECT}/databases/(default)/documents`;
 const PASSWORD = 'closed-month-pw-123';
 
@@ -41,11 +41,10 @@ const todayLocal = () => {
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 };
 
-/** Creates the account out-of-band so we hold the uid before the UI ever loads. */
-async function createAccount(request: APIRequestContext, email: string): Promise<string> {
-    const res = await request.post(`${AUTH}/accounts:signUp?key=fake-api-key`, {
-        data: { email, password: PASSWORD, returnSecureToken: true }
-    });
+/** Creates the account out-of-band so we hold the uid before signing in. */
+async function createAccount(page: Page, email: string): Promise<string> {
+    await page.goto('/');
+    const res = await createEmulatorAccount(page, email, PASSWORD);
     expect(res.ok()).toBeTruthy();
     return (await res.json()).localId;
 }
@@ -136,7 +135,7 @@ test('a finalized month does not advance a subscription renewal date', async ({ 
     // already moved on a month — so it read as paid, with no charge anywhere, and
     // the occurrence could never be logged again.
     const email = `sub-closed-${Date.now()}@example.com`;
-    const uid = await createAccount(request, email);
+    const uid = await createAccount(page, email);
     const renewalBefore = todayLocal();
     await createSubscription(request, uid, renewalBefore);
 
@@ -182,7 +181,7 @@ test('a finalized month rejects income and leaves the source untouched', async (
     test.setTimeout(180_000);
 
     const email = `closed-${Date.now()}@example.com`;
-    const uid = await createAccount(request, email);
+    const uid = await createAccount(page, email);
 
     await logIn(page, email);
     const sourceBefore = await createIncomeSource(page, request, uid);
@@ -241,7 +240,7 @@ test('an open month still records income normally', async ({ page, request }) =>
     // The mirror case — proves the guard rejects only what it should, and that
     // the tightened caller did not break the happy path.
     const email = `open-${Date.now()}@example.com`;
-    const uid = await createAccount(request, email);
+    const uid = await createAccount(page, email);
 
     await logIn(page, email);
     await createIncomeSource(page, request, uid);

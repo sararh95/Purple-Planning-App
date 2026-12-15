@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test';
+import { createEmulatorAccount } from './helpers/finance-emulator';
 
 // Fresh synthetic user only. Configure alternate LOCAL emulator ports via env.
-const AUTH = `http://${process.env.FIREBASE_AUTH_EMULATOR_HOST || '127.0.0.1:9099'}/identitytoolkit.googleapis.com/v1`;
 const FS = `http://${process.env.FIRESTORE_EMULATOR_HOST || '127.0.0.1:8080'}/v1/projects/demo-purple-planning/databases/(default)/documents`;
 const password = 'synthetic-dashboard-123';
 test.use({ timezoneId: 'America/Los_Angeles' });
@@ -12,7 +12,8 @@ for (const width of [1280, 375]) test(`dashboard periods, totals and history rem
     const [year, month] = await page.evaluate(() => [new Date().getFullYear(), new Date().getMonth()]);
     const key = (offset: number) => { const d = new Date(year, month + offset, 1); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; };
     const email = `dashboard-${width}-${Date.now()}@example.com`;
-    const signed = await request.post(`${AUTH}/accounts:signUp?key=fake-emulator-key`, { data: { email, password, returnSecureToken: true } });
+    await page.goto('/');
+    const signed = await createEmulatorAccount(page, email, password);
     expect(signed.ok()).toBe(true);
     const uid = (await signed.json()).localId;
     async function seed(path: string, row: Record<string, string | number | boolean>) {
