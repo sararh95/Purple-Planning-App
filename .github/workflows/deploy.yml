@@ -327,7 +327,7 @@ jobs:
 
       - name: Deploy rules and indexes
         if: inputs.mode == 'deploy' && (inputs.targets == 'everything' || inputs.targets == 'rules-and-indexes-only')
-        run: firebase deploy --only firestore:rules,firestore:indexes --project purple-planning --non-interactive
+        run: firebase deploy --only firestore:rules,firestore:indexes,storage --project purple-planning --non-interactive
 
       - name: Refuse to deploy functions before the payment baseline
         if: inputs.mode == 'deploy' && (inputs.targets == 'everything' || inputs.targets == 'functions-only')

@@ -282,6 +282,19 @@ it('keeps the production workflows gated and baseline diagnostics private', () =
     expect(failures).toEqual([]);
 });
 
+it('deploys Storage rules only with Firestore rules and indexes', () => {
+    const rulesStep = named('Deploy rules and indexes');
+    expect(rulesStep.match(/^ {8}if: (.+)$/m)?.[1]).toBe(
+        "inputs.mode == 'deploy' && (inputs.targets == 'everything' || inputs.targets == 'rules-and-indexes-only')",
+    );
+    expect(script(rulesStep).match(/^firebase deploy --only (\S+)/)?.[1]?.split(',')).toEqual([
+        'firestore:rules', 'firestore:indexes', 'storage',
+    ]);
+    const storageSteps = deploySteps.filter(step =>
+        /\bfirebase deploy --only (?:[^,\s]+,)*storage(?=,|\s|$)/.test(script(step)));
+    expect(storageSteps).toEqual([rulesStep]);
+});
+
 // Every mode, target and ref still exercises all eight confirmations. One
 // Bash batch per combination keeps each test within the default test timeout.
 const matrix = modes.flatMap(mode => targets.flatMap(target => refs.map(ref => ({ mode, target, ref }))));
