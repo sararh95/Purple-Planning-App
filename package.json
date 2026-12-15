@@ -16,7 +16,7 @@
     "lint": "biome lint src",
     "test": "npm run test:unit && npm run test:e2e",
     "test:unit": "vitest run",
-    "test:rules": "firebase emulators:exec --only firestore --project demo-purple-planning \"node --test tests/firestore.rules.test.mjs\"",
+    "test:rules": "firebase emulators:exec --only firestore,storage --project demo-purple-planning \"node --test tests/firestore.rules.test.mjs tests/storage.rules.test.mjs\"",
     "test:e2e": "playwright test",
     "test:prod": "playwright test -c playwright.prod.config.ts",
     "test:functions": "npm --prefix functions run build && firebase emulators:exec --only functions,firestore,auth,storage --project demo-purple-planning \"node functions/scripts/test-cascade.cjs && node --test functions/scripts/test-maintenance-safety.cjs && node --test functions/scripts/test-payment-reliability.cjs && node --test functions/scripts/test-payment-baseline.cjs\""
