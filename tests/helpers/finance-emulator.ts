@@ -1,5 +1,30 @@
 import { expect, Page, APIRequestContext } from '@playwright/test';
 
+/** Create a verified fixture before signing in through the app. */
+export async function createEmulatorAccount(page: Page, email: string, password: string) {
+    const app = await page.evaluate(async () => {
+        const modulePath = '/src/config/firebase.ts';
+        const { auth } = await import(/* @vite-ignore */ modulePath);
+        return {
+            project: auth.app.options.projectId,
+            host: location.hostname,
+            authHost: auth.emulatorConfig?.host,
+            authPort: auth.emulatorConfig?.port,
+        };
+    });
+    expect(app.project).toBe('demo-purple-planning');
+    expect(['localhost', '127.0.0.1']).toContain(app.host);
+    expect(['localhost', '127.0.0.1']).toContain(app.authHost);
+    expect(app.authPort).toBe(9099);
+    const endpoint = `http://${app.authHost}:${app.authPort}/identitytoolkit.googleapis.com/v1/projects/${app.project}/accounts`;
+    const response = await page.request.post(endpoint, {
+        headers: { Authorization: 'Bearer owner' },
+        data: { email, password, emailVerified: true },
+    });
+    expect(response.ok(), 'Auth emulator must create the verified test account').toBe(true);
+    return response;
+}
+
 function encode(value: any): any {
     if (value === null) return { nullValue: null };
     if (typeof value === 'string') return { stringValue: value };
