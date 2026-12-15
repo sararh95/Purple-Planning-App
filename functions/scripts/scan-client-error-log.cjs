@@ -4,9 +4,13 @@ const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const { insideMarker, outsideBody, outsideKey, positiveText } = require('./test-client-error-http.cjs');
 
-function scan(captureFile, debugFile) {
+function scan(captureFile, debugFile, previousDebug) {
     const capture = fs.readFileSync(captureFile, 'utf8');
-    const debug = fs.readFileSync(debugFile, 'utf8');
+    const debugBytes = fs.readFileSync(debugFile);
+    // Firebase CLI may append to a previous invocation's debug file.
+    const start = debugBytes.subarray(0, previousDebug.length).equals(previousDebug) ? previousDebug.length : 0;
+    assert.ok(debugBytes.length > start, 'A1 log scan captured debug output from this invocation');
+    const debug = debugBytes.toString('utf8', start);
     const positive = capture.split(/\r?\n/).some(line =>
         line.includes('client_error_report') && line.includes(positiveText) && line.includes('web-client'));
     assert.equal(positive, true, 'A1 log scan found the accepted error report in emulator output');
@@ -30,6 +34,8 @@ function run() {
     const folder = fs.mkdtempSync(path.join('.client-error-logs', 'run-'));
     const capture = path.join(folder, 'emulator.log');
     const debugCopy = path.join(folder, 'firebase-debug.log');
+    const debugFile = 'firebase-debug.log';
+    const previousDebug = fs.existsSync(debugFile) ? fs.readFileSync(debugFile) : Buffer.alloc(0);
     const fd = fs.openSync(capture, 'wx');
     let result;
     try {
@@ -49,7 +55,7 @@ function run() {
     }
     if (result.error) throw result.error;
     assert.equal(result.status, 0, `A1 emulator checks failed; see ${capture}`);
-    scan(capture, fs.existsSync('firebase-debug.log') ? 'firebase-debug.log' : debugCopy);
+    scan(capture, fs.existsSync(debugFile) ? debugFile : debugCopy, previousDebug);
 }
 
 try {
