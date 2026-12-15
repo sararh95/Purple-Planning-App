@@ -13,6 +13,7 @@ const newEmail = () => `invite-test-${randomUUID()}@example.com`;
 
 async function seedInvite(request: APIRequestContext, email: string) {
     const response = await request.patch(`${firestore}/_signupAllow/${encodeURIComponent(email)}`, {
+        maxRedirects: 0,
         headers: owner,
         data: { fields: { active: { booleanValue: true } } },
     });
@@ -21,6 +22,7 @@ async function seedInvite(request: APIRequestContext, email: string) {
 
 async function expectNoAuthUser(request: APIRequestContext, email: string) {
     const response = await request.post(`${auth}/accounts:lookup`, {
+        maxRedirects: 0,
         headers: owner,
         data: { email: [email] },
     });

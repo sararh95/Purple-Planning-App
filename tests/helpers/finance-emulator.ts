@@ -18,6 +18,7 @@ export async function createEmulatorAccount(page: Page, email: string, password:
     expect(app.authPort).toBe(9099);
     const endpoint = `http://${app.authHost}:${app.authPort}/identitytoolkit.googleapis.com/v1/projects/${app.project}/accounts`;
     const response = await page.request.post(endpoint, {
+        maxRedirects: 0,
         headers: { Authorization: 'Bearer owner' },
         data: { email, password, emailVerified: true },
     });

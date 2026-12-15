@@ -2,8 +2,6 @@ const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const { randomUUID } = require('node:crypto');
 const { getFirestore } = require('firebase-admin/firestore');
-const { initializeApp, deleteApp } = require('firebase/app');
-const { connectAuthEmulator, createUserWithEmailAndPassword, getAuth } = require('firebase/auth');
 const { beforeUserCreated } = require('../lib/index');
 const { FUNCTIONS_REGION } = require('../lib/genai');
 
@@ -62,21 +60,20 @@ test('Auth emulator returns the blocking refusal for an unlisted password sign-u
     const host = process.env.FIREBASE_AUTH_EMULATOR_HOST;
     assert.match(host ?? '', /^(localhost|127\.0\.0\.1):\d+$/);
     assert.equal(process.env.GCLOUD_PROJECT, 'demo-purple-planning');
-    const app = initializeApp({ apiKey: 'fake-emulator-key', projectId: 'demo-purple-planning' });
-    try {
-        const auth = getAuth(app);
-        connectAuthEmulator(auth, `http://${host}`, { disableWarnings: true });
-        await assert.rejects(
-            createUserWithEmailAndPassword(auth, `unlisted-${randomUUID()}@example.com`, 'signup-test-pw-123'),
-            error => {
-                assert.match(error.code, /^auth\/(blocking-function-error-response|internal-error)$/);
-                assert.match(error.message, /"message"\s*:\s*"Sign-up is by invitation only\."/);
-                assert.match(error.message, /"status"\s*:\s*"PERMISSION_DENIED"/);
-                context.diagnostic(`Firebase Auth surfaced the invitation refusal as ${error.code}`);
-                return true;
-            },
-        );
-    } finally {
-        await deleteApp(app);
-    }
+    const response = await fetch(`http://${host}/identitytoolkit.googleapis.com/v1/accounts:signUp?key=fake-emulator-key`, {
+        method: 'POST',
+        redirect: 'error',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+            email: `unlisted-${randomUUID()}@example.com`,
+            password: 'signup-test-pw-123',
+            returnSecureToken: true,
+        }),
+    });
+    assert.equal(response.ok, false, 'Auth must refuse the unlisted password sign-up');
+    const { error } = await response.json();
+    assert.match(error?.message ?? '', /\bBLOCKING_FUNCTION_ERROR_RESPONSE\s*:/);
+    assert.match(error.message, /"message"\s*:\s*"Sign-up is by invitation only\."/);
+    assert.match(error.message, /"status"\s*:\s*"PERMISSION_DENIED"/);
+    context.diagnostic('Auth emulator returned BLOCKING_FUNCTION_ERROR_RESPONSE with PERMISSION_DENIED');
 });
