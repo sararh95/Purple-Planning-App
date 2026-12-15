@@ -1,7 +1,10 @@
+import { installClientErrorReporter } from './utils/errorReporter';
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import './index.css';
 import App from './App';
+
+installClientErrorReporter();
 
 // Bill reminders (Phase 4): the service worker only handles push events —
 // no caching — so registering it in every environment is harmless.
