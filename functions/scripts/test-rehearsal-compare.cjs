@@ -79,6 +79,15 @@ const baselineLabels = ['B-transactions', 'B-receipts', 'B-to-create', 'B-mismat
 const projectArgs = ['--project', project];
 const allUsers = [...projectArgs, '--all-users'];
 const copyArgs = ['--database', database];
+const databasePrefixCases = [
+    [`--database=${database}`], ['--report', `--database=${database}`, '--apply'],
+    ['--databases'], ['--database-id'], [...copyArgs, `--database=${database}`],
+];
+const tools = [
+    ['shapes-count', allUsers, 'Shapes count', 'stdout'],
+    ['payment-baseline', allUsers, 'Baseline', 'stderr'],
+    ['rehearsal-compare', projectArgs, 'Compare', 'stdout'],
+];
 const cutover = 'PAYMENT_BASELINE_EMULATOR_CUTOVER';
 const stopped = 'Compare stopped: a tool failed (details withheld)\n';
 const note = 'Compare: note: live data may have changed since the backup time';
@@ -111,13 +120,13 @@ function report({ different = [], data = 'yes', withoutCreationTimes = data, mon
     );
 }
 
-function run(command, args, { env = {}, wrapped = false } = {}) {
+function run(command, args, { env = {}, wrapped = false, cwd } = {}) {
     const childEnv = { ...process.env, [cutover]: '4102444800:0', ...env };
     delete childEnv.NODE_DEBUG;
     if (!env.GOOGLE_APPLICATION_CREDENTIALS) delete childEnv.GOOGLE_APPLICATION_CREDENTIALS;
     const cli = [path.join(__dirname, `${command}.cjs`), ...args];
     const invocation = wrapped ? [path.join(__dirname, 'public-log.cjs'), '--step', 'rehearsal', '--', process.execPath, ...cli] : cli;
-    const result = spawnSync(process.execPath, invocation, { env: childEnv, encoding: 'utf8', timeout: 30000, windowsHide: true });
+    const result = spawnSync(process.execPath, invocation, { cwd, env: childEnv, encoding: 'utf8', timeout: 30000, windowsHide: true });
     assert.ifError(result.error);
     assert.equal(result.signal, null);
     return result;
@@ -179,16 +188,12 @@ for (const name of ['spawnSync', 'spawn', 'execFileSync', 'execFile']) {
         };
         const names = ['(default)', 'default', '', 'r0-2026121', 'r0-202612170', 'R0-20261217', 'r0-2026121a',
             ' r0-20261217', 'r0-20261217\n', 'r0-20261217/x', '../r0-20261217', 'r0-2026 1217', '--apply'];
-        const invalid = [...names.map(name => ['--database', name]), ['--database'], [...copyArgs, ...copyArgs]];
+        const invalid = [...names.map(name => ['--database', name]), ['--database'], [...copyArgs, ...copyArgs], ...databasePrefixCases];
         const failures = [];
         assert.equal(run('shapes-count', allUsers, { env }).stdout, 'Shapes count stopped: the credentials are for another project\n');
         assert.equal(fs.readFileSync(trace, 'utf8'), 'credential read\n');
         fs.unlinkSync(trace);
-        for (const [cli, args, prefix, stream] of [
-            ['shapes-count', allUsers, 'Shapes count', 'stdout'],
-            ['payment-baseline', allUsers, 'Baseline', 'stderr'],
-            ['rehearsal-compare', projectArgs, 'Compare', 'stdout'],
-        ]) {
+        for (const [cli, args, prefix, stream] of tools) {
             const expected = `${prefix} stopped: the database name is not allowed\n`;
             const cases = cli === 'payment-baseline'
                 ? [...invalid, ['--report', '--database', '--apply'], ['--user', ...copyArgs], ['--quiet-minutes', ...copyArgs]]
@@ -294,6 +299,28 @@ test('named tools and rehearsal compare read the selected emulators without chan
             }
             assert.equal(await fingerprint(context), before);
             for (const db of [live, copy]) assert.equal((await db.collectionGroup('_paymentState').get()).size, 0);
+        });
+
+        await t.test('refuses database-prefix collisions without changing either database', async () => {
+            await reset(context, { liveOptions: { missing: true }, copyOptions: { missing: true } });
+            const before = await fingerprint(context);
+            const failures = [];
+            withFixture(cwd => {
+                for (const [cli, args, prefix, stream] of tools) {
+                    const cases = cli === 'payment-baseline'
+                        ? [...databasePrefixCases, ['--report', `--database=${database}`, '--apply', '--quiet-minutes', '0']]
+                        : databasePrefixCases;
+                    for (const flags of cases) {
+                        const result = run(cli, [...args, ...flags], { cwd });
+                        const other = stream === 'stdout' ? 'stderr' : 'stdout';
+                        if (result[stream] !== `${prefix} stopped: the database name is not allowed\n` || result[other] !== '' || result.status !== 1) {
+                            failures.push(`${cli} ${JSON.stringify(flags)} did not refuse the database token`);
+                        }
+                    }
+                }
+            });
+            assert.equal(await fingerprint(context), before, 'rejecting a database prefix must leave both databases and Auth unchanged');
+            assert.deepEqual(failures, []);
         });
 
         const compareCases = [

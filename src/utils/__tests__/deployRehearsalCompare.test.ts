@@ -8,6 +8,7 @@ const refusal = 'Refuse a bad database name';
 const setup = 'Install and build functions for rehearsal compare';
 const compare = 'Compare the rehearsal with live';
 const gate = 'Require successful main CI';
+const cleanup = 'Remove credentials';
 const call = 'node functions/scripts/public-log.cjs --step rehearsal -- node functions/scripts/rehearsal-compare.cjs --project purple-planning --database "$db"';
 const jq = 'jq -er \'.inputs.database | select(type == "string" and length == 11 and test("^r0-[0-9]{8}$"))\' "$GITHUB_EVENT_PATH"';
 
@@ -46,13 +47,12 @@ function checkRefusalOrder(source: string) {
 function checkReachableSteps(source: string) {
     const knownModeCondition = /^inputs\.mode == '[\w-]+'(?: && \(inputs\.targets == '[\w-]+'(?: \|\| inputs\.targets == '[\w-]+')*\)|(?: \|\| inputs\.mode == '[\w-]+')*)$/;
     const shared = [
-        'Refuse a run off main', gate, 'uses: actions/checkout', 'uses: actions/setup-node', 'Authenticate',
+        'Refuse a run off main', gate, 'uses: actions/checkout', 'uses: actions/setup-node', 'Authenticate', cleanup,
     ];
     const excluded = new Map([
         ['run: npm install -g firebase-tools@15', deny],
         ['uses: google-github-actions/setup-gcloud', deny],
         ['Sign gcloud in with the same key', deny],
-        ['Remove credentials', `always() && ${deny}`],
     ]);
     const normalName = (name: string) => name.startsWith('uses: ') ? name.split('@')[0] : name;
     const steps = parseSteps(source);
@@ -60,22 +60,26 @@ function checkReachableSteps(source: string) {
     for (const step of steps) {
         const name = normalName(step.name);
         if (excluded.has(name)) {
-            expect(step.condition, name).toBe(excluded.get(name));
+            expect(step.condition?.toLowerCase(), name).toBe(excluded.get(name)?.toLowerCase());
         } else if (shared.includes(name)) {
             if (name === gate) expect(step.condition?.split(' || ')).toContain(condition);
-            else expect(step.condition, name).toBeUndefined();
+            else if (name !== cleanup) expect(step.condition, name).toBeUndefined();
             reachable.push(name);
-        } else if (step.condition === condition) {
+        } else if (step.condition?.toLowerCase() === condition) {
             expect(step.run).not.toMatch(/firestore (?:import|export)|databases (?:create|delete)|firebase deploy|--apply|baseline-apply|gcloud|gsutil|storage cp|\brules\b|upload-artifact|curl -X|--delete/);
             reachable.push(name);
         } else {
             expect(step.condition, name).toMatch(knownModeCondition);
-            expect(step.condition, name).not.toContain(condition);
+            expect(step.condition?.toLowerCase(), name).not.toContain(condition);
         }
     }
-    expect(reachable).toEqual(['Refuse a run off main', refusal, gate, ...shared.slice(2), setup, compare]);
+    expect(reachable).toEqual(['Refuse a run off main', refusal, gate, ...shared.slice(2, -1), setup, compare, cleanup]);
     expect(steps.find(step => step.name === setup)?.run).toBe('npm ci --prefix functions\nnpm --prefix functions run build');
     expect(steps.find(step => step.name === compare)?.run.split('\n').at(-1)).toBe(call);
+}
+
+function checkCredentialCleanup(source: string) {
+    expect(parseSteps(source).find(step => step.name === cleanup)?.condition).toBe('always()');
 }
 
 it('offers rehearsal compare behind the existing successful-main CI gate', () => {
@@ -111,7 +115,23 @@ it('rejects moving the refusal after credential setup', () => {
     expect(() => checkRefusalOrder(moved)).toThrow();
 });
 
-it.each([undefined, condition, `${condition} || inputs.mode == 'deploy'`])('rejects a write step reachable under %s', stepCondition => {
+it('always removes the local credentials and rejects an exclusion for rehearsal compare', () => {
+    checkCredentialCleanup(workflow);
+    const step = `      - name: ${cleanup}\n        if: always()`;
+    expect(workflow).toContain(step);
+    expect(() => checkCredentialCleanup(workflow.replace(step, `${step} && ${deny}`))).toThrow();
+});
+
+it('recognizes a mixed-case rehearsal exclusion on shared setup', () => {
+    const step = `      - name: Sign gcloud in with the same key\n        if: ${deny}`;
+    expect(workflow).toContain(step);
+    checkReachableSteps(workflow.replace(step, step.replace('rehearsal-compare', 'Rehearsal-Compare')));
+});
+
+it.each([
+    undefined, condition, `${condition} || inputs.mode == 'deploy'`,
+    "inputs.mode == 'Rehearsal-Compare'", "inputs.mode == 'deploy' || inputs.mode == 'REHEARSAL-COMPARE'",
+])('rejects a write step reachable under %s', stepCondition => {
     checkReachableSteps(workflow);
     const extra = ['      - name: Unexpected write', ...(stepCondition ? [`        if: ${stepCondition}`] : []),
         '        run: gcloud firestore databases delete'].join('\n');

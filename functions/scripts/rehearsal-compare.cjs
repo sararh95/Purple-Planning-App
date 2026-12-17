@@ -74,6 +74,7 @@ function compare(project, database) {
 }
 
 function main(argv) {
+    if (argv.some(arg => arg.startsWith('--database') && arg !== '--database')) return stop(COMPARE_REFUSALS.database);
     const databaseFlag = argv.indexOf('--database');
     const database = databaseFlag < 0 ? undefined : argv[databaseFlag + 1];
     if (argv.lastIndexOf('--database') !== databaseFlag || database?.length !== 11 || !/^r0-[0-9]{8}$/.test(database)) {

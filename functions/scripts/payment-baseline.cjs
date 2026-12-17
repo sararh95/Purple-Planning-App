@@ -47,6 +47,7 @@ function parse(argv) {
 
 async function main() {
     const argv = process.argv.slice(2);
+    if (argv.some(arg => arg.startsWith('--database') && arg !== '--database')) return refuse('the database name is not allowed');
     const databaseFlag = argv.indexOf('--database');
     let database;
     if (databaseFlag !== -1) {

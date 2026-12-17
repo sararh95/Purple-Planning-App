@@ -424,5 +424,5 @@ jobs:
           done
 
       - name: Remove credentials
-        if: always() && inputs.mode != 'rehearsal-compare'
+        if: always()
         run: rm -f "$RUNNER_TEMP/sa.json" .env.local

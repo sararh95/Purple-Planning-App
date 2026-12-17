@@ -40,6 +40,7 @@ async function readInput(db, auth) {
 }
 
 async function main(argv) {
+    if (argv.some(arg => arg.startsWith('--database') && arg !== '--database')) return stop('the database name is not allowed');
     const databaseFlag = argv.indexOf('--database');
     let database;
     if (databaseFlag !== -1) {
