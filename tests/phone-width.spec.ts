@@ -1,6 +1,7 @@
 import { expect, test, type Locator, type Page, type TestInfo } from '@playwright/test';
 import { firstOfThisMonth, signUp } from './helpers/bnpl';
 import { financeEmulator } from './helpers/finance-emulator';
+import { formatLocalDateString } from '../src/utils/dateUtils';
 
 test.use({ viewport: { width: 390, height: 844 } });
 
@@ -413,4 +414,76 @@ test('Motivation keeps a long fund name and View Fund button in the card at 390p
     }, { 'Motivation card': { box: card, items: ['Motivation fund name', 'View Fund'] } });
     await pictures(page, testInfo, 'motivation', card);
     fits('Motivation long name', result);
+});
+
+test('Subscriptions fits a long upcoming renewal at 390px (MF-1)', async ({ page, request }, testInfo) => {
+    await signUp(page, 'phone-upcoming');
+    const data = await financeEmulator(page, request);
+    const name = 'HouseholdConcertStreamingMembershipPlusX';
+    const today = new Date();
+    const tomorrow = new Date(today.getFullYear(), today.getMonth(), today.getDate() + 1);
+    await data.set('subscriptions/concert', {
+        id: 'concert', name, cost: 20, category: 'Entertainment',
+        startDate: firstOfThisMonth(), renewalDate: formatLocalDateString(tomorrow),
+        logoText: 'C', logoBg: '#643396', logoColor: '#fff', usage: 'Low',
+        renewalType: 'Automatic', frequency: 'Monthly', autoPayEnabled: false,
+    });
+    await page.goto('/#/subscriptions');
+    const title = heading(page, 'My Subscriptions');
+    const listName = heading(page, name);
+    const insightText = parent(heading(page, 'AI Insight: Hidden Savings Alert'));
+    const insightName = insightText.getByText(name, { exact: true });
+    const renewal = page.getByText(`Upcoming Renewals: ${name}`, { exact: true });
+    await expect(title).toBeVisible();
+    await expect(listName).toBeVisible();
+    await expect(insightName).toBeVisible();
+    await expect(renewal).toBeVisible();
+
+    const card = listName.locator('xpath=ancestor::div[contains(@class,"group")][1]');
+    const result = await measure(page, title.locator('xpath=ancestor::header[1]'), {
+        'Subscription name': listName,
+        'Insight name': insightName,
+        'Upcoming Renewals message': renewal,
+        'Edit Subscription': card.getByTitle('Edit Subscription'),
+        Pause: button(card, 'Pause'),
+        Cancel: button(card, 'Cancel'),
+        Remove: button(card, 'Remove'),
+    }, {
+        'Subscription logo and name': { box: parent(parent(listName)), items: ['Subscription name'] },
+        'Subscription card': { box: card, items: ['Edit Subscription', 'Pause', 'Cancel', 'Remove'] },
+        'Insight text': { box: insightText, items: ['Insight name'] },
+        'Upcoming Renewals notification': { box: parent(renewal), items: ['Upcoming Renewals message'] },
+    });
+    await pictures(page, testInfo, 'subscriptions-long-name', card);
+    fits('Subscriptions long upcoming renewal', result);
+});
+
+test('Budget allocation controls fit at 390px before the icon font loads (MF-2)', async ({ page, request }, testInfo) => {
+    // Exercise the allocation layout when the icon font has not arrived yet.
+    await page.route('https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:**', route => route.abort());
+    await signUp(page, 'phone-allocations');
+    const data = await financeEmulator(page, request);
+    const month = firstOfThisMonth().slice(0, 7);
+    await data.set('settings/preferences', { budgetActive: true, budgetStrategy: 'zero-based' });
+    await data.set('budgets/food', { id: 'food', category: 'Food', month, limit: 200, spent: 0 });
+    await page.goto(`/#/budget?month=${month}`);
+    const main = page.locator('main');
+    const breakdown = heading(main, 'Allocation Breakdown');
+    await expect(breakdown).toBeVisible();
+    await expect(heading(main, 'Food')).toBeVisible();
+    const header = page.locator('header').filter({
+        has: page.getByTitle("Import Active Subscriptions as 'Wants'"),
+    });
+    const result = await measure(page, header, {
+        'Add Debt': button(main, 'Add Debt'),
+        'Add Need': button(main, 'Add Need'),
+        'Add Want': button(main, 'Add Want'),
+        'Add Savings': button(main, 'Add Savings'),
+        'Reset to Last Month': button(main, /Reset to Last Month$/),
+        'Clear All Allocations': button(main, /Clear All Allocations$/),
+        'Scan for Missing Categories': button(main, /Scan for Missing Categories$/),
+        'Finish & Save Budget': button(main, /Finish & Save Budget$/),
+    });
+    await pictures(page, testInfo, 'budget-allocations', parent(breakdown));
+    fits('Budget allocation controls', result);
 });
