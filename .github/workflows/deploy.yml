@@ -29,10 +29,11 @@ on:
           export = back up Firestore to Cloud Storage.
           baseline-dry-run = report the payment baseline, change nothing.
           baseline-apply = back up, then create payment receipts (BL-O134).
+          shapes-count = count saved data shapes and repair candidates, change nothing.
           deploy = back up, then deploy.
         type: choice
         default: check
-        options: [check, export, baseline-dry-run, baseline-apply, deploy]
+        options: [check, export, baseline-dry-run, baseline-apply, shapes-count, deploy]
       targets:
         description: "What to deploy (ignored when mode=check)."
         type: choice
@@ -99,7 +100,7 @@ jobs:
           fi
 
       - name: Require successful main CI
-        if: inputs.mode == 'deploy' || inputs.mode == 'baseline-apply' || inputs.mode == 'export'
+        if: inputs.mode == 'deploy' || inputs.mode == 'baseline-apply' || inputs.mode == 'export' || inputs.mode == 'shapes-count'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -173,6 +174,16 @@ jobs:
             echo "Could not authenticate gcloud"
             exit 1
           fi
+
+      - name: Install and build functions for shapes count
+        if: inputs.mode == 'shapes-count'
+        run: |
+          npm ci --prefix functions
+          npm --prefix functions run build
+
+      - name: Count saved data shapes and repair candidates
+        if: inputs.mode == 'shapes-count'
+        run: node functions/scripts/public-log.cjs --step shapes -- node functions/scripts/shapes-count.cjs --project purple-planning --all-users
 
       # ── mode=check ─────────────────────────────────────────────────────────
       # Answers "is main actually live?" without touching anything.
@@ -272,7 +283,7 @@ jobs:
         # without a receipt. Deploying it over unbaselined data would stop
         # balances updating for every older transaction (BL-O134).
         if: inputs.mode == 'deploy' && (inputs.targets == 'everything' || inputs.targets == 'functions-only')
-        run: node functions/scripts/payment-baseline.cjs --project purple-planning --all-users --require-complete
+        run: node functions/scripts/public-log.cjs --step baseline -- node functions/scripts/payment-baseline.cjs --project purple-planning --all-users --require-complete
 
       - name: Refuse a functions deploy that would delete a live function
         # Every live function must still be exported in the same region.
@@ -308,8 +319,8 @@ jobs:
           MODE: ${{ inputs.mode }}
         run: |
           dest="gs://purple-planning-backups-before-subscription/$(date -u +%Y-%m-%dT%H%M%SZ)-${MODE}-run${GITHUB_RUN_ID}"
-          gcloud firestore export "$dest" --project purple-planning --quiet
-          echo "Exported to $dest"
+          node functions/scripts/public-log.cjs --step export -- gcloud firestore export "$dest" --project purple-planning --quiet
+          printf '%s\n' "$dest" | gcloud storage cp - "gs://purple-planning-backups-before-subscription/_index/run${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.txt" >/dev/null 2>&1 || { echo "Export index: failed"; exit 1; }
 
       # BL-O134. Apply still refuses inside the quiet window after the backup.
       - name: Payment baseline
@@ -323,7 +334,7 @@ jobs:
           if [[ "$MODE" == baseline-apply ]]; then
             args+=(--apply)
           fi
-          node functions/scripts/payment-baseline.cjs "${args[@]}"
+          node functions/scripts/public-log.cjs --step baseline -- node functions/scripts/payment-baseline.cjs "${args[@]}"
 
       - name: Deploy rules and indexes
         if: inputs.mode == 'deploy' && (inputs.targets == 'everything' || inputs.targets == 'rules-and-indexes-only')
@@ -331,7 +342,7 @@ jobs:
 
       - name: Refuse to deploy functions before the payment baseline
         if: inputs.mode == 'deploy' && (inputs.targets == 'everything' || inputs.targets == 'functions-only')
-        run: node functions/scripts/payment-baseline.cjs --project purple-planning --all-users --require-complete
+        run: node functions/scripts/public-log.cjs --step baseline -- node functions/scripts/payment-baseline.cjs --project purple-planning --all-users --require-complete
 
       - name: Refuse a functions deploy that would delete a live function
         if: inputs.mode == 'deploy' && (inputs.targets == 'everything' || inputs.targets == 'functions-only')
