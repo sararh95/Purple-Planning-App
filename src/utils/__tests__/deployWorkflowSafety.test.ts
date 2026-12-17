@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
 
-const modes = ['check', 'export', 'baseline-dry-run', 'baseline-apply', 'deploy', 'shapes-count'];
+const modes = ['check', 'export', 'baseline-dry-run', 'baseline-apply', 'deploy', 'shapes-count', 'orphans-dry-run'];
 const targets = ['everything', 'functions-only', 'hosting-only', 'rules-and-indexes-only'];
 const refs = ['refs/heads/main', 'refs/heads/other', 'refs/tags/main'];
 const confirmations = ['', 'deploy', 'baseline', 'DEPLOY', 'BASELINE', ' deploy', 'baseline ', 'deploy\n'];
@@ -18,7 +18,7 @@ const backup = 'Export Firestore (backup)';
 const contactCondition = "inputs.mode == 'deploy' && (inputs.targets == 'everything' || inputs.targets == 'hosting-only')";
 const functionCondition = "inputs.mode == 'deploy' && (inputs.targets == 'everything' || inputs.targets == 'functions-only')";
 const confirmCondition = "inputs.mode == 'deploy' || inputs.mode == 'baseline-apply'";
-const ciCondition = `${confirmCondition} || inputs.mode == 'export' || inputs.mode == 'shapes-count'`;
+const ciCondition = `${confirmCondition} || inputs.mode == 'export' || inputs.mode == 'shapes-count' || inputs.mode == 'orphans-dry-run'`;
 const contactRefusal = 'CONTACT_EMAIL secret is empty: add it before deploying the website';
 const refRefusal = 'Deploy workflow runs only from main';
 const confirmRefusal = 'Type the exact confirmation for this mode';
@@ -305,7 +305,7 @@ it.each(matrix)('checks deploy guards for $mode/$target/$ref', ({ mode, target, 
         const checks: GuardCase['checks'] = [['ref', ref === 'refs/heads/main' ? '' : refRefusal]];
         if (contactNeeded) checks.push(['contact', '']);
         if (writes) checks.push(['confirm', value === (mode === 'deploy' ? 'deploy' : 'baseline') ? '' : confirmRefusal]);
-        if (writes || mode === 'export' || mode === 'shapes-count') checks.push(['ci', '']);
+        if (writes || mode === 'export' || mode === 'shapes-count' || mode === 'orphans-dry-run') checks.push(['ci', '']);
         return {
             label: `guards ${mode}/${target}/${ref}/confirm #${n}`,
             setup: `CONTACT_EMAIL=owner@example.invalid; GITHUB_REF=${shellQuote(ref)}; MODE=${mode}; GITHUB_EVENT_PATH=event-${n}.json; fixture=success; SECONDS=0`,
