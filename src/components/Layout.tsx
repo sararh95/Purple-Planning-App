@@ -40,6 +40,7 @@ const Layout: React.FC = () => {
             toast(`Upcoming Renewals: ${names}`, {
                 icon: '📅',
                 duration: 6000,
+                className: 'max-md:[overflow-wrap:anywhere]',
                 style: {
                     background: '#2e1065', // dark purple
                     color: '#fff',

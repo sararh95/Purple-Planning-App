@@ -366,11 +366,11 @@ const SubscriptionsScreen: React.FC = () => {
                     {/* AI Insight Banner */}
                     <div className="p-1 rounded-3xl bg-gradient-to-r from-purple-600/20 to-blue-600/20 border border-[var(--color-surface-border)]">
                         <div className="bg-[var(--color-background-surface)] rounded-[22px] p-6 flex flex-col md:flex-row items-center justify-between gap-6">
-                            <div className="flex items-start gap-4">
+                            <div className="flex items-start gap-4 max-md:w-full">
                                 <div className="size-12 rounded-2xl bg-purple-600/20 flex items-center justify-center shrink-0">
                                     <Zap size={24} className="text-purple-600 fill-purple-600 dark:text-purple-400 dark:fill-purple-400" />
                                 </div>
-                                <div>
+                                <div className="max-md:min-w-0 max-md:[overflow-wrap:anywhere]">
                                     <h3 className="text-lg font-bold text-[var(--color-text-main)] mb-1">AI Insight: Hidden Savings Alert</h3>
                                     <p className="text-sm font-medium text-[var(--color-text-muted)]">
                                         {unusedSubscription ? (
@@ -438,7 +438,7 @@ const SubscriptionsScreen: React.FC = () => {
                                     <div className="size-14 rounded-2xl flex items-center justify-center text-xl font-black shrink-0 shadow-lg" style={{ backgroundColor: sub.logoBg, color: sub.logoColor }}>
                                         {sub.logoText}
                                     </div>
-                                    <div>
+                                    <div className="max-md:min-w-0 max-md:[overflow-wrap:anywhere]">
                                         <h3 className="font-bold text-[var(--color-text-main)] text-lg leading-tight">{sub.name}</h3>
                                         <p className="text-xs font-bold text-[var(--color-text-muted)]">{sub.category}</p>
                                     </div>
@@ -511,7 +511,7 @@ const SubscriptionsScreen: React.FC = () => {
                                 </div>
 
                                 {/* Actions */}
-                                <div className="w-full md:w-auto flex justify-end gap-2">
+                                <div className="w-full md:w-auto flex justify-end gap-2 max-md:flex-wrap">
                                     <button
                                         onClick={() => handleEdit(sub)}
                                         className="p-2 rounded-xl text-[var(--color-text-muted)] hover:text-[var(--color-text-main)] hover:bg-[var(--color-text-main)]/5 transition-colors"
