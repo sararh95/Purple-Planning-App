@@ -309,20 +309,20 @@ const DebtSimulator: React.FC<DebtSimulatorProps> = ({ sharedStrategy, onStrateg
                 </h3>
                 <div className="space-y-3">
                     {payOrder.filter(d => d.balance > 0).map((debt, index) => (
-                        <div key={debt.id} className="flex items-center justify-between p-3 rounded-xl bg-purple-50 dark:bg-white/5 border border-purple-100 dark:border-white/5">
-                            <div className="flex items-center gap-3">
-                                <div className="size-6 rounded-full bg-primary/10 text-primary flex items-center justify-center text-xs font-bold">
+                        <div key={debt.id} className="flex items-center justify-between p-3 rounded-xl bg-purple-50 dark:bg-white/5 border border-purple-100 dark:border-white/5 max-md:gap-2">
+                            <div className="flex items-center gap-3 max-md:min-w-0">
+                                <div className="size-6 rounded-full bg-primary/10 text-primary flex items-center justify-center text-xs font-bold max-md:shrink-0">
                                     {index + 1}
                                 </div>
-                                <div>
-                                    <div className="font-bold text-purple-950 dark:text-white text-sm">{debt.name}</div>
+                                <div className="max-md:min-w-0">
+                                    <div className="font-bold text-purple-950 dark:text-white text-sm max-md:[overflow-wrap:anywhere]">{debt.name}</div>
                                     <div className="text-[10px] text-purple-900/60 dark:text-[var(--color-text-muted)]">
                                         ${debt.balance.toLocaleString()} • {debt.rate}% APR
                                     </div>
                                 </div>
                             </div>
                             {index === 0 && (
-                                <span className="text-[10px] font-bold bg-emerald-100 text-emerald-600 px-2 py-1 rounded-lg uppercase tracking-wide">
+                                <span className="text-[10px] font-bold bg-emerald-100 text-emerald-600 px-2 py-1 rounded-lg uppercase tracking-wide max-md:shrink-0">
                                     Focus
                                 </span>
                             )}

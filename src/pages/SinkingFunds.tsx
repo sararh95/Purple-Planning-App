@@ -491,7 +491,7 @@ const SinkingFundsScreen: React.FC = () => {
                         </div>
 
                         {/* Motivation Card */}
-                        <div className="group p-8 rounded-3xl bg-gradient-to-br from-[#2d1b4e] to-[#1e1625] border border-purple-500/20 relative overflow-hidden flex flex-col justify-between h-48">
+                        <div className="group p-8 rounded-3xl bg-gradient-to-br from-[#2d1b4e] to-[#1e1625] border border-purple-500/20 relative overflow-hidden flex flex-col justify-between min-h-48 md:h-48">
                             {/* Decorative Pattern */}
                             <div className="absolute top-0 right-0 p-24 opacity-10 bg-[radial-gradient(circle_at_center,_var(--tw-gradient-stops))] from-white to-transparent pointer-events-none"></div>
                             <Sparkles className="absolute top-6 right-6 text-purple-400 opacity-20 rotate-12" size={48} />
@@ -499,7 +499,7 @@ const SinkingFundsScreen: React.FC = () => {
                             <div>
                                 <span className="text-xs font-bold text-white/60 uppercase tracking-[0.2em] mb-3 block">Motivation</span>
                                 {firstFund ? (
-                                    <p className="text-lg font-medium text-white leading-snug">
+                                    <p className="text-lg font-medium text-white leading-snug max-md:[overflow-wrap:anywhere]">
                                         Your <span className="text-purple-300 font-bold">"{firstFund.name}"</span> goal {firstFund.dueDate ? `has a target date of ${firstFund.dueDate.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}.` : 'has no deadline set.'}
                                     </p>
                                 ) : (
