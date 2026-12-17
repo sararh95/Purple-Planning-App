@@ -29,8 +29,10 @@
  *
  * Card overpayments are assets: a negative debt balance or a positive legacy
  * card-account balance means credit. Other liabilities retain their magnitude
- * convention. A linked pair contributes once through the account. Credit is
- * included in net worth, but is not spendable bank cash.
+ * convention. For a linked credit-card pair, the debt's balance is the truth
+ * and the mirror credit-card account is skipped; other linked pairs still
+ * contribute once through the account. Credit is included in net worth, but is
+ * not spendable bank cash.
  */
 
 /**
@@ -51,6 +53,7 @@
 export const LIABILITY_ACCOUNT_TYPES = ['credit_card', 'loan', 'bnpl', 'mortgage'] as const;
 
 export interface AccountLike {
+    id?: string | null;
     type?: string | null;
     balance?: number | null;
 }
@@ -75,7 +78,7 @@ export const isLiabilityAccount = (account: AccountLike | null | undefined): boo
 export interface NetWorthBreakdown {
     /** Asset balances plus card credit. */
     assets: number;
-    /** Nonnegative amounts owed, from accounts and unlinked debts. */
+    /** Nonnegative amounts owed, from non-mirror accounts, unlinked debts, and card-pair debts. */
     liabilities: number;
     /** assets - liabilities. */
     netWorth: number;
@@ -89,12 +92,33 @@ export const computeNetWorth = (
     accounts: readonly AccountLike[] = [],
     debts: readonly DebtLike[] = []
 ): NetWorthBreakdown => {
+    const safeAccounts = accounts ?? [];
+    const safeDebts = debts ?? [];
+
+    const creditCardAccountIds = new Set<string>();
+    for (const account of safeAccounts) {
+        if (account?.type === 'credit_card' && account.id) {
+            creditCardAccountIds.add(account.id);
+        }
+    }
+
+    const mirrorAccountIds = new Set<string>();
+    for (const debt of safeDebts) {
+        if (debt?.linkedAccountId && creditCardAccountIds.has(debt.linkedAccountId)) {
+            mirrorAccountIds.add(debt.linkedAccountId);
+        }
+    }
+
     let assets = 0;
     let liabilities = 0;
 
-    for (const account of accounts) {
+    for (const account of safeAccounts) {
+        // For a card pair, the debt's balance is the truth; skip the mirror credit_card account.
+        if (account?.type === 'credit_card' && account.id && mirrorAccountIds.has(account.id)) {
+            continue;
+        }
         const balance = account?.balance || 0;
-        if (account.type === 'credit_card' && balance > 0) {
+        if (account?.type === 'credit_card' && balance > 0) {
             assets += balance;
         } else if (isLiabilityAccount(account)) {
             liabilities += Math.abs(balance);
@@ -103,11 +127,11 @@ export const computeNetWorth = (
         }
     }
 
-    for (const debt of debts) {
-        // A debt with a linked account is the SAME obligation as that account.
-        // Counting both is the bug this guard exists to prevent. Only LEGACY
-        // debts still carry the link — nothing creates the pair any more.
-        if (debt?.linkedAccountId) continue;
+    for (const debt of safeDebts) {
+        // For a credit-card pair, the debt's balance is the truth and its mirror
+        // account is skipped above. Any other linked debt is still skipped so
+        // the obligation is counted once through its non-card account.
+        if (debt?.linkedAccountId && !creditCardAccountIds.has(debt.linkedAccountId)) continue;
         const balance = debt?.balance || 0;
         if (balance < 0) assets -= balance;
         else liabilities += balance;
