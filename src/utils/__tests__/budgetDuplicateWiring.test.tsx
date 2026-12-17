@@ -130,4 +130,14 @@ describe('Budget page duplicate wiring', () => {
         expect(state.addBudget).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ category: 'Food', month }));
         expect(state.error).not.toHaveBeenCalled();
     });
+
+    it('keeps Import Categories open without a success toast when every selected name is refused', async () => {
+        state.budgets = [displayed, occupied];
+        clickButton('Import');
+        const result = await modal(ImportGlobalBudgetsModal).onImport([displayed]);
+        expect.soft(result, 'all-refused import stays open').toBe(false);
+        expect.soft(state.success, 'no success toast for a refused import').not.toHaveBeenCalled();
+        expect(state.addBudget).not.toHaveBeenCalled();
+        expect(state.error).toHaveBeenCalledWith('This name is linked to your Groceries budget this month. Rename or edit Groceries instead.');
+    });
 });

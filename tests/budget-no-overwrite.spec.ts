@@ -212,3 +212,28 @@ for (const { category, name, message } of [
         if (category === 'Coffee') await pictures(page, testInfo);
     });
 }
+
+test('Month End refuses a spaces-only name without saving or recategorizing the expense', async ({ page, request }, testInfo) => {
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await signUp(page, 'month-end-blank-budget');
+    const data = await financeEmulator(page, request);
+    await data.set('transactions/coffee', coffee);
+    await page.goto('/#/planning');
+    await page.getByRole('button', { name: 'Previous Month' }).click();
+    await page.getByRole('button', { name: /Close Month$/ }).click();
+
+    const row = page.getByText('Coffee', { exact: true }).locator('xpath=../..');
+    await row.locator('select').selectOption({ label: '+ Create New Budget' });
+    const name = row.getByPlaceholder('Category Name');
+    await name.fill('   ');
+    await row.getByPlaceholder('Limit ($)').fill('40');
+    await row.getByRole('button', { name: 'check', exact: true }).click();
+
+    const refusal = toast(page, 'Please enter a name and limit');
+    await expect(refusal.or(toast(page, 'Created budget:'))).toBeVisible();
+    expect.soft(await refusal.isVisible(), 'Please enter a name and limit').toBe(true);
+    expect.soft(await data.list('budgets'), 'no blank-name document').toEqual([]);
+    expect((await data.get('transactions/coffee')).category).toBe('Uncategorized');
+    await expect(name).toHaveValue('   ');
+    await pictures(page, testInfo);
+});
