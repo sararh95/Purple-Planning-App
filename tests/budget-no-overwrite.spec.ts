@@ -150,7 +150,7 @@ test('Import skips a stored global whose name matches a different displayed glob
     const displayed = await page.locator('main').getByText('Food', { exact: true }).isVisible() ? globalFood : variant;
     await dialog.getByText(displayed.category, { exact: true }).click();
     await dialog.getByRole('button', { name: 'Import 1 Categories' }).click();
-    await expect(dialog).toHaveCount(0);
+    await expect(dialog).toBeVisible();
     expect.soft(await toast(page, duplicate(displayed.category)).isVisible(), duplicate(displayed.category)).toBe(true);
     expect(await data.list('budgets')).toEqual(expect.arrayContaining([globalFood, variant]));
     expect(await data.list('budgets')).toHaveLength(2);
@@ -168,7 +168,7 @@ test('Import protects both a displayed global and the renamed budget at its dest
 
     const dialog = page.getByRole('dialog', { name: 'Import Categories' });
     await dialog.getByRole('button', { name: 'Import 1 Categories' }).click();
-    await expect(dialog).toHaveCount(0);
+    await expect(dialog).toBeVisible();
     expect.soft(await toast(page, occupied('Groceries')).isVisible(), occupied('Groceries')).toBe(true);
     expect(await data.list('budgets')).toEqual(expect.arrayContaining([globalFood, groceries]));
     expect(await data.list('budgets')).toHaveLength(2);
