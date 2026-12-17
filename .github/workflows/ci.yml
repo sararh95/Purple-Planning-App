@@ -105,7 +105,7 @@ jobs:
       - run: npm ci
         working-directory: functions
       - run: echo "GOOGLE_GEN_AI_KEY=dummy-ci-value" > functions/.env
-      - run: npm install -g firebase-tools
+      - run: npm install -g firebase-tools@15
       - run: npx playwright install --with-deps chromium
       - run: npx playwright test
 
@@ -123,7 +123,7 @@ jobs:
           distribution: temurin
           java-version: "21"
       - run: npm ci
-      - run: npm install -g firebase-tools
+      - run: npm install -g firebase-tools@15
       # demo- project ids run the emulators fully offline (no credentials).
       - run: npm run test:rules
 
@@ -151,6 +151,6 @@ jobs:
       # defineSecret needs a value at load time in the emulator; a dummy is
       # fine — the cascade test never calls Gemini.
       - run: echo "GOOGLE_GEN_AI_KEY=dummy-ci-value" > functions/.env
-      - run: npm install -g firebase-tools
+      - run: npm install -g firebase-tools@15
       # demo- project ids run the emulators fully offline (no credentials).
       - run: firebase emulators:exec --only functions,firestore,auth,storage --project demo-purple-planning "node functions/scripts/test-cascade.cjs && node --test functions/scripts/test-maintenance-safety.cjs && node --test functions/scripts/test-payment-reliability.cjs && node --test functions/scripts/test-payment-baseline.cjs && node --test functions/scripts/test-signup-gate.cjs"
