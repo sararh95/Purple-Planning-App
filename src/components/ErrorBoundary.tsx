@@ -1,4 +1,5 @@
 import React, { ErrorInfo, ReactNode } from 'react';
+import { reportClientError } from '../utils/errorReporter';
 
 interface Props {
     children: ReactNode;
@@ -23,6 +24,7 @@ class ErrorBoundary extends React.Component<Props, State> {
     }
 
     componentDidCatch(error: Error, errorInfo: ErrorInfo) {
+        reportClientError('boundary', error);
         if (import.meta.env.DEV) console.error('Error caught by boundary:', error, errorInfo);
         // @ts-ignore - TypeScript config issue with method resolution
         this.setState({

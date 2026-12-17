@@ -16,6 +16,7 @@ export {
 // ── Account lifecycle ────────────────────────────────────────────────────────
 export { deleteMyAccount, clearMyData } from "./account";
 export { beforeUserCreated } from "./signupGate";
+export { reportClientError } from "./clientErrors";
 
 // ── Snapshots (server-side restore, BL-O2) ───────────────────────────────────
 export { restoreSnapshotCall } from "./snapshots";

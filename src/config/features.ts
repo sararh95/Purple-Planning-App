@@ -21,6 +21,7 @@
  * Step 3 is what actually changes production.
  */
 export const AI_ENABLED = false;
+export const CLIENT_ERROR_REPORTS_ENABLED = true;
 
 /** Shown wherever an AI feature would normally have produced a result. */
 export const AI_DISABLED_MESSAGE =

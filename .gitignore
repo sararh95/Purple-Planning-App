@@ -31,6 +31,7 @@ dist-ssr
 # generated / local-only
 /_codex-trash/
 playwright-report/
+/.client-error-logs/
 test-results/
 emulator-data/
 functions/lib/
