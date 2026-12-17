@@ -1,5 +1,6 @@
 import { existsSync, mkdtempSync, readFileSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { expect, it } from 'vitest';
 
 const read = (file: string) => readFileSync(new URL(`../../../${file}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
@@ -70,7 +71,7 @@ it('keeps both orphan cleanup modules free of mutation calls', () => {
 });
 
 it('rejects a Firestore write in a temporary copy of the orphan CLI', () => {
-    const directory = mkdtempSync(new URL('./.orphan-mutation-', import.meta.url));
+    const directory = mkdtempSync(fileURLToPath(new URL('./.orphan-mutation-', import.meta.url)));
     const file = join(directory, 'orphan-cleanup.cjs');
     try {
         writeFileSync(file, `${read(cli)}\nref.set({});\n`);
