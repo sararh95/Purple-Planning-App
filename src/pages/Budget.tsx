@@ -8,6 +8,8 @@ import { getTodayLocalDateString, parseLocalDate } from '../utils/dateUtils';
 import { BudgetIncomeBasis, useFinance } from '../context/FinanceContext';
 import { monthlyCostOf } from '../utils/subscriptionStatus';
 import { budgetDocId } from '../utils/budgetId';
+import { budgetCreateProblem, budgetDuplicateSentence, budgetImportProblem } from '../utils/budgetDuplicate';
+import { normaliseCategory } from '../../functions/src/budgetMatching';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import AddBudgetModal from '../components/AddBudgetModal';
 import ImportSubscriptionsModal from '../components/ImportSubscriptionsModal';
@@ -95,9 +97,15 @@ const BudgetScreen: React.FC = () => {
         if (editingBudget) {
             saved = await updateBudget({ ...editingBudget, ...budget, id: editingBudget.id, month: editingBudget.month });
         } else {
-            // GENERATE UNIQUE ID to prevent overwrite
             // Enforce Month Separation: Always create budgets for the selected month by default
             const targetMonth = budget.month || selectedMonth;
+            const displayed = targetMonth === selectedMonth ? filteredBudgets
+                : dashboardBudgets(budgets, transactions, targetMonth, getCurrentMonthId());
+            const problem = budgetCreateProblem(displayed, budgets, budget.category, targetMonth);
+            if (problem) {
+                toast.error(problem.sentence);
+                return false;
+            }
             const newId = budgetDocId(budget.category, targetMonth);
 
             // Use the type from the modal, fallback to pending if somehow missing
@@ -187,8 +195,9 @@ const BudgetScreen: React.FC = () => {
 
         expenseCategories.forEach((cat: unknown) => {
             const categoryName = String(cat);
+            const name = normaliseCategory(categoryName);
             // Check if exists for SELECTED MONTH
-            if (!filteredBudgets.find(b => b.category === categoryName)) {
+            if (!filteredBudgets.some(b => normaliseCategory(b.category) === name)) {
                 candidates.push({
                     id: `scan_${categoryName}`, // Temp ID
                     category: categoryName,
@@ -493,17 +502,28 @@ const BudgetScreen: React.FC = () => {
     const [isCopying, setIsCopying] = useState(false);
     const copyPending = React.useRef(false);
     const handleImportGlobals = async (selectedGlobals: Budget[]): Promise<boolean> => {
-        const existing = new Set(budgets.filter(b => b.month === selectedMonth).map(b => normalizeCategory(b.category)));
+        const displayed: Budget[] = [...filteredBudgets];
+        const skipped = new Map<string, string>();
         let count = 0;
+        let saved = true;
         for (const b of selectedGlobals) {
-            const key = normalizeCategory(b.category);
-            if (existing.has(key)) continue;
-            if (!await addBudget({ ...b, id: budgetDocId(b.category, selectedMonth), month: selectedMonth, spent: 0 })) return false;
-            existing.add(key);
+            const duplicate = budgetImportProblem(displayed, b);
+            const occupied = budgetCreateProblem([], budgets, b.category, selectedMonth);
+            const sentence = duplicate ? budgetDuplicateSentence(duplicate) : occupied?.sentence;
+            if (sentence) {
+                skipped.set(normaliseCategory(b.category), sentence);
+                continue;
+            }
+
+            const budget = { ...b, id: budgetDocId(b.category, selectedMonth), month: selectedMonth, spent: 0 };
+            saved = await addBudget(budget);
+            if (!saved) break;
+            displayed.push(budget);
             count++;
         }
-        toast.success(`Imported ${count} global categories to ${currentMonthLabel}!`);
-        return true;
+        for (const sentence of skipped.values()) toast.error(sentence);
+        if (saved && count > 0) toast.success(`Imported ${count} global categories to ${currentMonthLabel}!`);
+        return saved && (count > 0 || skipped.size === 0);
     };
 
     // 2. Copy Previous Month
