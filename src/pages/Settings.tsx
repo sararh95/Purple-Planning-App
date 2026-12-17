@@ -43,13 +43,13 @@ const SettingsScreen: React.FC = () => {
                         <h3 className="text-lg font-bold text-[var(--color-text-main)] mb-4">Profile</h3>
                         <div className="flex items-center gap-4 mb-6">
                             <div
-                                className="size-16 flex items-center justify-center bg-primary text-white font-bold rounded-full bg-center bg-cover border border-surface-border"
+                                className="size-16 max-md:shrink-0 flex items-center justify-center bg-primary text-white font-bold rounded-full bg-center bg-cover border border-surface-border"
                                 style={{
                                     backgroundImage: user?.photoURL ? `url("${user.photoURL}")` : undefined
                                 }}
                             >{!user?.photoURL && (user?.displayName || user?.email?.split('@')[0] || 'User')
           .trim().split(/\s+/).map(part => Array.from(part)[0]).slice(0, 2).join('').toUpperCase()}</div>
-                            <div>
+                            <div className="max-md:min-w-0 max-md:[overflow-wrap:anywhere]">
                                 <h4 className="font-bold text-[var(--color-text-main)]">
                                     {user?.displayName || user?.email?.split('@')[0] || 'User'}
                                 </h4>
@@ -57,7 +57,7 @@ const SettingsScreen: React.FC = () => {
                                     {user?.email || 'No email'}
                                 </p>
                             </div>
-                            <button className="ml-auto px-4 py-2 border border-[var(--color-surface-border)] rounded-lg text-xs font-bold hover:bg-[var(--color-surface-border)]/50 transition-colors">Edit</button>
+                            <button className="ml-auto max-md:shrink-0 px-4 py-2 border border-[var(--color-surface-border)] rounded-lg text-xs font-bold hover:bg-[var(--color-surface-border)]/50 transition-colors">Edit</button>
                         </div>
                     </div>
 

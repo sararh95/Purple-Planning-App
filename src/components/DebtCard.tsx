@@ -134,10 +134,10 @@ const DebtCard: React.FC<DebtCardProps> = ({
                 )}
 
                 <div className="flex items-start justify-between mb-3 relative z-10">
-                    <div className="flex items-center gap-3">
+                    <div className="flex items-center gap-3 max-md:min-w-0 max-md:[overflow-wrap:anywhere]">
                         {/* Order Badge */}
                         {!!order && debt.balance > 0 && (
-                            <div className="size-8 rounded-full bg-primary/10 text-primary flex items-center justify-center font-bold text-sm border border-primary/20">
+                            <div className="size-8 rounded-full bg-primary/10 text-primary flex items-center justify-center font-bold text-sm border border-primary/20 max-md:shrink-0">
                                 {order}
                             </div>
                         )}
@@ -161,7 +161,7 @@ const DebtCard: React.FC<DebtCardProps> = ({
                     </div>
 
                     {/* Balance & Menu */}
-                    <div className="flex items-start gap-2">
+                    <div className="flex items-start gap-2 max-md:shrink-0">
                         <div className="text-right">
                             <div className="text-xl font-bold text-[var(--color-text-main)]">
                                 {debt.balance == null ? 'Balance unavailable' : debt.balance < 0 ? `$${Math.abs(debt.balance).toLocaleString()} credit` : `$${debt.balance.toLocaleString()}`}

@@ -258,12 +258,12 @@ const FundCard = React.memo(({ fund, onEdit, onContribute }: { fund: SinkingFund
             <div className={`absolute top-0 right-0 p-24 ${fund.color.replace('text-', 'bg-')}/10 blur-[80px] rounded-full group-hover:opacity-75 transition-opacity opacity-0`}></div>
 
             <div className="relative z-10">
-                <div className="flex justify-between items-start mb-6">
-                    <div className="flex items-center gap-4">
-                        <div className={`size-12 rounded-2xl ${fund.color.replace('text-', 'bg-')}/10 flex items-center justify-center border border-[var(--color-surface-border)]`}>
+                <div className="flex justify-between items-start mb-6 max-md:gap-2">
+                    <div className="flex items-center gap-4 max-md:min-w-0">
+                        <div className={`size-12 rounded-2xl ${fund.color.replace('text-', 'bg-')}/10 flex items-center justify-center border border-[var(--color-surface-border)] max-md:shrink-0`}>
                             <span className={`material-symbols-outlined text-[24px] ${fund.color}`}>{fund.icon}</span>
                         </div>
-                        <div>
+                        <div className="max-md:min-w-0 max-md:[overflow-wrap:anywhere]">
                             <h3 className="font-bold text-lg text-purple-950 dark:text-white leading-tight mb-0.5">{fund.name}</h3>
                             <p className="text-[10px] font-bold uppercase tracking-wider text-purple-900/30 dark:text-white/30">
                                 {fund.dueDate ? `Due ${fund.dueDate.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}` : 'No Due Date'}
@@ -272,7 +272,7 @@ const FundCard = React.memo(({ fund, onEdit, onContribute }: { fund: SinkingFund
                     </div>
                     <button
                         onClick={() => onEdit(fund)}
-                        className="size-8 rounded-full hover:bg-purple-100 dark:hover:bg-white/10 flex items-center justify-center text-purple-300 dark:text-white/20 hover:text-purple-600 dark:hover:text-white transition-all"
+                        className="size-8 rounded-full max-md:shrink-0 hover:bg-purple-100 dark:hover:bg-white/10 flex items-center justify-center text-purple-300 dark:text-white/20 hover:text-purple-600 dark:hover:text-white transition-all"
                     >
                         <MoreVertical size={16} />
                     </button>
@@ -491,7 +491,7 @@ const SinkingFundsScreen: React.FC = () => {
                         </div>
 
                         {/* Motivation Card */}
-                        <div className="group p-8 rounded-3xl bg-gradient-to-br from-[#2d1b4e] to-[#1e1625] border border-purple-500/20 relative overflow-hidden flex flex-col justify-between h-48">
+                        <div className="group p-8 rounded-3xl bg-gradient-to-br from-[#2d1b4e] to-[#1e1625] border border-purple-500/20 relative overflow-hidden flex flex-col justify-between min-h-48 md:h-48">
                             {/* Decorative Pattern */}
                             <div className="absolute top-0 right-0 p-24 opacity-10 bg-[radial-gradient(circle_at_center,_var(--tw-gradient-stops))] from-white to-transparent pointer-events-none"></div>
                             <Sparkles className="absolute top-6 right-6 text-purple-400 opacity-20 rotate-12" size={48} />
@@ -499,7 +499,7 @@ const SinkingFundsScreen: React.FC = () => {
                             <div>
                                 <span className="text-xs font-bold text-white/60 uppercase tracking-[0.2em] mb-3 block">Motivation</span>
                                 {firstFund ? (
-                                    <p className="text-lg font-medium text-white leading-snug">
+                                    <p className="text-lg font-medium text-white leading-snug max-md:[overflow-wrap:anywhere]">
                                         Your <span className="text-purple-300 font-bold">"{firstFund.name}"</span> goal {firstFund.dueDate ? `has a target date of ${firstFund.dueDate.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}.` : 'has no deadline set.'}
                                     </p>
                                 ) : (
@@ -521,7 +521,7 @@ const SinkingFundsScreen: React.FC = () => {
 
                         {/* Filter Bar */}
                         <div className="flex flex-col md:flex-row items-center justify-between gap-4">
-                            <div className="flex items-center p-1 bg-[var(--color-background-surface)] rounded-xl border border-[var(--color-surface-border)] w-full md:w-auto overflow-x-auto transition-colors shadow-sm dark:shadow-none">
+                            <div className="flex flex-wrap items-center p-1 bg-[var(--color-background-surface)] rounded-xl border border-[var(--color-surface-border)] w-full md:w-auto md:flex-nowrap md:overflow-x-auto transition-colors shadow-sm dark:shadow-none">
                                 {[
                                     { id: 'date', label: 'Closest Target Date' },
                                     { id: 'progress', label: 'Highest Progress' },
@@ -530,7 +530,7 @@ const SinkingFundsScreen: React.FC = () => {
                                     <button
                                         key={opt.id}
                                         onClick={() => setSortBy(opt.id as any)}
-                                        className={`px-6 py-2.5 rounded-lg text-sm font-bold whitespace-nowrap transition-all ${sortBy === opt.id ? 'bg-purple-600 text-white shadow-lg' : 'text-purple-400 dark:text-white/40 hover:text-purple-700 dark:hover:text-white hover:bg-purple-50 dark:hover:bg-white/5'}`}
+                                        className={`px-4 md:px-6 py-2.5 rounded-lg text-sm font-bold whitespace-nowrap transition-all ${sortBy === opt.id ? 'bg-purple-600 text-white shadow-lg' : 'text-purple-400 dark:text-white/40 hover:text-purple-700 dark:hover:text-white hover:bg-purple-50 dark:hover:bg-white/5'}`}
                                     >
                                         {opt.label}
                                     </button>

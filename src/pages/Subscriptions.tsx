@@ -269,14 +269,14 @@ const SubscriptionsScreen: React.FC = () => {
                 cancelText="Keep subscription"
                 isDestructive
             />
-            <header className="flex items-center justify-between px-8 py-6 z-10 bg-[var(--color-background-light)] dark:bg-[var(--color-background-dark)] border-b border-[var(--color-surface-border)]">
+            <header className="flex flex-col gap-4 px-4 py-6 md:flex-row md:items-center md:justify-between md:gap-0 md:px-8 z-10 bg-[var(--color-background-light)] dark:bg-[var(--color-background-dark)] border-b border-[var(--color-surface-border)]">
                 <div>
                     <h1 className="text-3xl font-black text-[var(--color-text-main)] tracking-tight mb-1">My Subscriptions</h1>
                     <p className="text-[var(--color-text-muted)] font-medium">Manage your recurring expenses and find hidden savings.</p>
                 </div>
-                <div className="flex items-center gap-3">
+                <div className="flex flex-wrap items-center gap-3 md:flex-nowrap">
                     {/* Month Picker */}
-                    <div className="flex items-center gap-1 mr-4">
+                    <div className="flex items-center gap-1 max-md:shrink-0 md:mr-4">
                         <button
                             onClick={() => setSelectedMonth(shiftMonth(selectedMonth, -1))}
                             className="p-1.5 hover:bg-[var(--color-surface-border)]/50 rounded-lg transition-colors"
@@ -298,14 +298,14 @@ const SubscriptionsScreen: React.FC = () => {
                         </button>
                     </div>
 
-                    <div className="relative">
+                    <div className="relative max-md:min-w-0 max-md:flex-1 max-md:basis-40">
                         <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-[var(--color-text-muted)]" />
                         <input
                             type="text"
                             placeholder="Search"
                             value={searchQuery}
                             onChange={(e) => setSearchQuery(e.target.value)}
-                            className="bg-[var(--color-background-surface)] border border-[var(--color-surface-border)] rounded-lg pl-9 pr-4 py-2 text-xs font-bold text-[var(--color-text-main)] placeholder-[var(--color-text-muted)] focus:outline-none focus:border-purple-500 transition-colors w-64"
+                            className="bg-[var(--color-background-surface)] border border-[var(--color-surface-border)] rounded-lg pl-9 pr-4 py-2 text-xs font-bold text-[var(--color-text-main)] placeholder-[var(--color-text-muted)] focus:outline-none focus:border-purple-500 transition-colors w-full md:w-64"
                         />
                     </div>
                     <button
@@ -345,7 +345,7 @@ const SubscriptionsScreen: React.FC = () => {
                         </div>
 
                         {/* Potential Savings */}
-                        <div className="p-6 rounded-3xl bg-[var(--color-background-surface)] border border-[var(--color-surface-border)] relative overflow-hidden group">
+                        <div className="p-6 rounded-3xl bg-[var(--color-background-surface)] border border-[var(--color-surface-border)] relative overflow-clip md:overflow-hidden group">
                             <div className="absolute right-0 top-0 p-24 bg-purple-600/5 rounded-full -translate-y-1/2 translate-x-1/2 group-hover:bg-purple-600/10 transition-colors"></div>
 
                             <div className="flex items-center gap-3 mb-4 relative z-10">
@@ -366,11 +366,11 @@ const SubscriptionsScreen: React.FC = () => {
                     {/* AI Insight Banner */}
                     <div className="p-1 rounded-3xl bg-gradient-to-r from-purple-600/20 to-blue-600/20 border border-[var(--color-surface-border)]">
                         <div className="bg-[var(--color-background-surface)] rounded-[22px] p-6 flex flex-col md:flex-row items-center justify-between gap-6">
-                            <div className="flex items-start gap-4">
+                            <div className="flex items-start gap-4 max-md:w-full">
                                 <div className="size-12 rounded-2xl bg-purple-600/20 flex items-center justify-center shrink-0">
                                     <Zap size={24} className="text-purple-600 fill-purple-600 dark:text-purple-400 dark:fill-purple-400" />
                                 </div>
-                                <div>
+                                <div className="max-md:min-w-0 max-md:[overflow-wrap:anywhere]">
                                     <h3 className="text-lg font-bold text-[var(--color-text-main)] mb-1">AI Insight: Hidden Savings Alert</h3>
                                     <p className="text-sm font-medium text-[var(--color-text-muted)]">
                                         {unusedSubscription ? (
@@ -404,7 +404,7 @@ const SubscriptionsScreen: React.FC = () => {
 
                     {/* Action Bar */}
                     <div className="flex flex-col md:flex-row justify-between items-center gap-4">
-                        <div className="flex bg-[var(--color-background-surface)] p-1 rounded-xl w-full md:w-auto overflow-x-auto">
+                        <div className="flex flex-wrap bg-[var(--color-background-surface)] p-1 rounded-xl w-full md:w-auto md:flex-nowrap md:overflow-x-auto">
                             {['All Subscriptions', 'Highest Cost', 'Next Renewal', 'Lowest Usage'].map(tab => (
                                 <button
                                     key={tab}
@@ -438,7 +438,7 @@ const SubscriptionsScreen: React.FC = () => {
                                     <div className="size-14 rounded-2xl flex items-center justify-center text-xl font-black shrink-0 shadow-lg" style={{ backgroundColor: sub.logoBg, color: sub.logoColor }}>
                                         {sub.logoText}
                                     </div>
-                                    <div>
+                                    <div className="max-md:min-w-0 max-md:[overflow-wrap:anywhere]">
                                         <h3 className="font-bold text-[var(--color-text-main)] text-lg leading-tight">{sub.name}</h3>
                                         <p className="text-xs font-bold text-[var(--color-text-muted)]">{sub.category}</p>
                                     </div>
@@ -511,7 +511,7 @@ const SubscriptionsScreen: React.FC = () => {
                                 </div>
 
                                 {/* Actions */}
-                                <div className="w-full md:w-auto flex justify-end gap-2">
+                                <div className="w-full md:w-auto flex justify-end gap-2 max-md:flex-wrap">
                                     <button
                                         onClick={() => handleEdit(sub)}
                                         className="p-2 rounded-xl text-[var(--color-text-muted)] hover:text-[var(--color-text-main)] hover:bg-[var(--color-text-main)]/5 transition-colors"

@@ -680,7 +680,7 @@ const BudgetScreen: React.FC = () => {
                 ))}
             </div>
 
-            <div className="w-full rounded-2xl bg-primary/10 border border-primary/20 p-8 flex flex-col items-start relative overflow-hidden">
+            <div className="w-full rounded-2xl bg-primary/10 border border-primary/20 p-8 flex flex-col items-start relative overflow-clip md:overflow-hidden">
                 <div className="absolute top-[-50%] right-[-10%] w-[300px] h-[300px] bg-primary/20 dark:bg-primary/30 rounded-full blur-[80px]"></div>
                 <div className="flex items-center gap-2 mb-4 relative z-10">
                     <span className="material-symbols-outlined text-primary dark:text-purple-400 text-[18px]">auto_awesome</span>
@@ -1116,7 +1116,7 @@ const BudgetScreen: React.FC = () => {
         // No hooks here!
 
         return (
-            <div className="w-full max-w-7xl animate-fade-in pb-12">
+            <div className="w-full max-w-7xl animate-fade-in pb-12 max-md:[&_.material-symbols-outlined]:inline-block max-md:[&_.material-symbols-outlined]:w-[1em] max-md:[&_.material-symbols-outlined]:shrink-0 max-md:[&_.material-symbols-outlined]:overflow-clip">
 
 
                 {/* Header Stats Rows */}
@@ -1461,7 +1461,7 @@ const BudgetScreen: React.FC = () => {
                     </div>
                 )}
 
-                <div className="flex justify-between items-center pt-6 border-t border-[var(--color-surface-border)] mt-8">
+                <div className="flex justify-between items-center pt-6 border-t border-[var(--color-surface-border)] mt-8 max-md:flex-wrap max-md:gap-3">
                     <div className="flex gap-4">
                         <button onClick={() => setEditingIncome(true)} disabled={isMonthLocked(selectedMonth)} className="text-sm font-bold text-primary disabled:opacity-50">Edit Income</button>
                         <button onClick={handleReset} disabled={isMonthLocked(selectedMonth)} className="text-sm font-bold text-primary disabled:opacity-50">Change Strategy</button>
@@ -1502,14 +1502,14 @@ const BudgetScreen: React.FC = () => {
     return (
         <>
             {/* Header Actions */}
-            <header className="flex items-center justify-between px-8 py-6 z-10 bg-[var(--color-background-light)] dark:bg-[var(--color-background-dark)] sticky top-0 border-b border-[var(--color-surface-border)] shadow-sm">
+            <header className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 px-4 py-3 md:flex md:justify-between md:gap-0 md:px-8 md:py-6 z-10 bg-[var(--color-background-light)] dark:bg-[var(--color-background-dark)] sticky top-0 border-b border-[var(--color-surface-border)] shadow-sm max-md:[&_.material-symbols-outlined]:inline-block max-md:[&_.material-symbols-outlined]:w-[1em] max-md:[&_.material-symbols-outlined]:shrink-0 max-md:[&_.material-symbols-outlined]:overflow-clip">
                 <div className="flex items-center gap-2 text-primary">
                     <span className="material-symbols-outlined filled">savings</span>
                     <span className="font-bold text-lg text-[var(--color-text-main)]">Purple Planning</span>
                 </div>
 
-                {/* Month Picker - CENTERED */}
-                <div className="absolute left-1/2 -translate-x-1/2 flex items-center gap-4 bg-[var(--color-background-surface)] rounded-full p-1 border border-[var(--color-surface-border)] shadow-sm">
+                {/* Month Picker */}
+                <div className="col-span-2 row-start-2 justify-self-center md:absolute md:left-1/2 md:-translate-x-1/2 flex items-center gap-4 bg-[var(--color-background-surface)] rounded-full p-1 border border-[var(--color-surface-border)] shadow-sm">
                     <button
                         onClick={handlePrevMonth}
                         className="size-8 rounded-full flex items-center justify-center hover:bg-primary/5 dark:hover:bg-white/5 text-[var(--color-text-muted)] transition-colors"
@@ -1553,7 +1553,7 @@ const BudgetScreen: React.FC = () => {
             <main className="flex-1 overflow-y-auto bg-[var(--color-background-light)] dark:bg-[var(--color-background-dark)] scroll-smooth relative">
 
                 {/* Wizard or Dashboard */}
-                <div className="flex flex-col items-center w-full px-6 py-8 min-h-full">
+                <div className="flex flex-col items-center w-full px-4 md:px-6 py-8 min-h-full">
                     {editingIncome ? renderStepTwo() : (!isMonthLocked(selectedMonth) && (setupStarted || (!budgetActive && filteredBudgets.length === 0))) ? (
                         <>
                             {renderWizardHeader()}
