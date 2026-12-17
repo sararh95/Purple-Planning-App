@@ -134,16 +134,16 @@ const DebtCard: React.FC<DebtCardProps> = ({
                 )}
 
                 <div className="flex items-start justify-between mb-3 relative z-10">
-                    <div className="flex items-center gap-3 max-md:min-w-0">
+                    <div className="flex items-center gap-3 max-md:min-w-0 max-md:[overflow-wrap:anywhere]">
                         {/* Order Badge */}
                         {!!order && debt.balance > 0 && (
-                            <div className="size-8 rounded-full max-md:shrink-0 bg-primary/10 text-primary flex items-center justify-center font-bold text-sm border border-primary/20">
+                            <div className="size-8 rounded-full bg-primary/10 text-primary flex items-center justify-center font-bold text-sm border border-primary/20 max-md:shrink-0">
                                 {order}
                             </div>
                         )}
 
                         {/* Debt Info */}
-                        <div className="max-md:min-w-0 max-md:[overflow-wrap:anywhere]">
+                        <div>
                             <h4 className="font-bold text-sm text-[var(--color-text-main)] flex items-center gap-2">
                                 {debt.name}
                                 {isHighAPR && (
