@@ -90,11 +90,15 @@ const MonthEndWizard: React.FC<MonthEndWizardProps> = ({ month, onClose }) => {
     const adjustedVariance = typeof adjustmentInput === 'string'
         ? parseMoneyInput(adjustmentInput, true)
         : adjustmentInput;
+    const hasInvalidAdjustment = typeof adjustmentInput === 'string'
+        && adjustmentInput.trim() !== ''
+        && adjustedVariance === null;
+    const hasAdjustment = adjustedVariance !== null || hasInvalidAdjustment;
 
     // Initialize state from existing closure if available
     React.useEffect(() => {
         if (existingClosure) {
-            chooseVarianceAction(existingClosure.selectedAction ?? null);
+            if (existingClosure.selectedAction) chooseVarianceAction(existingClosure.selectedAction);
             setTargetSinkingFundId(existingClosure.targetGoalId || null);
             if (existingClosure.adjustedSurplus !== undefined) setAdjustmentInput(existingClosure.adjustedSurplus);
 
@@ -336,6 +340,10 @@ const MonthEndWizard: React.FC<MonthEndWizardProps> = ({ month, onClose }) => {
 
     const handleCloseMonth = async () => {
         if (isSaving) return;
+        if (hasInvalidAdjustment) {
+            setCloseProblem('Go back to Financial Health and enter a valid amount or clear the adjustment.');
+            return;
+        }
         const carry = carryFor({ variance, adjusted: adjustedVariance, action: selectedVarianceAction, missingMoney: isPhantomSurplus });
         const problem = closeChoiceProblem({ action: selectedVarianceAction, targetGoalId: targetSinkingFundId, carry });
         setCloseProblem(problem);
@@ -869,7 +877,6 @@ const MonthEndWizard: React.FC<MonthEndWizardProps> = ({ month, onClose }) => {
                                             <label className="text-[10px] text-[var(--color-text-muted)] font-bold">AMOUNT TO ALLOCATE</label>
                                             <input
                                                 type="text"
-                                                inputMode="decimal"
                                                 autoFocus
                                                 value={adjustmentInput ?? variance}
                                                 onChange={(e) => setAdjustmentInput(e.target.value)}
@@ -903,9 +910,9 @@ const MonthEndWizard: React.FC<MonthEndWizardProps> = ({ month, onClose }) => {
                                             className="text-xs font-bold text-primary hover:underline flex items-center gap-1"
                                         >
                                             <span className="material-symbols-outlined text-[14px]">edit</span>
-                                            {adjustedVariance !== null ? 'Edit Adjustment' : 'Adjust Reality'}
+                                            {hasAdjustment ? 'Edit Adjustment' : 'Adjust Reality'}
                                         </button>
-                                        {adjustedVariance === null && variance > 0 && (
+                                        {!hasAdjustment && variance > 0 && (
                                             <button
                                                 onClick={() => setAdjustmentInput('0')}
                                                 className="text-xs font-bold text-[var(--color-text-muted)] hover:text-rose-500 flex items-center gap-1 ml-2"
