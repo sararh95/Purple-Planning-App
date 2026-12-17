@@ -172,12 +172,12 @@ const DebtCalculator: React.FC = () => {
     return (
         <>
             {/* Header */}
-            <header className="flex items-center justify-between px-8 py-6 z-10 bg-[var(--color-background-light)] dark:bg-[var(--color-background-dark)] border-b border-purple-100 dark:border-white/5 transition-colors">
+            <header className="flex flex-col gap-4 px-4 py-6 md:flex-row md:items-center md:justify-between md:gap-0 md:px-8 z-10 bg-[var(--color-background-light)] dark:bg-[var(--color-background-dark)] border-b border-purple-100 dark:border-white/5 transition-colors">
                 <div>
                     <h1 className="text-3xl font-black text-purple-950 dark:text-white mb-2 tracking-tight">Debt Payoff Calculator</h1>
                     <p className="text-purple-900/60 dark:text-[var(--color-text-muted)] font-medium">Compare payment plans using your current balances and chosen assumptions.</p>
                 </div>
-                <div className="flex items-center gap-3">
+                <div className="flex flex-wrap items-center gap-3 md:flex-nowrap">
                     <button
                         onClick={handleAddDebt}
                         className="flex items-center gap-2 px-4 py-2 rounded-xl bg-primary hover:bg-primary-dark text-white font-bold transition-colors shadow-lg shadow-primary/20 text-sm"
@@ -209,7 +209,7 @@ const DebtCalculator: React.FC = () => {
                 </div>
             </header>
 
-            <main className="flex-1 overflow-y-auto p-8 lg:p-10"><fieldset disabled={isSavingPlan || settingsLoading}>
+            <main className="flex-1 overflow-y-auto p-8 lg:p-10"><fieldset className="max-md:min-w-0" disabled={isSavingPlan || settingsLoading}>
                 <div className="grid grid-cols-1 xl:grid-cols-12 gap-8 max-w-[1600px] mx-auto">
 
                     {/* LEFT PANEL: Controls */}
