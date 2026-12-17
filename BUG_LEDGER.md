@@ -13,6 +13,7 @@ Status: ✅ fixed · 🔓 open · 👀 watch
 | ID | Bug | Root cause | Guard against regression |
 |----|-----|-----------|--------------------------|
 | BL-058 ✅ | Month End could overwrite a shared budget or create one during finalized review. | The wizard wrote a budget without the closing month and bypassed the closed-month check. | Create New Budget passes the closing month and its budget ID through `addBudget`. Browser cases check legacy and other-month rows, the Financial Health limit, and refusal during finalized review. |
+| BL-059 ✅ | Onboarding could finish with an unsaved account, card or goal. A retry could create a second goal. | The final step ignored save results and generated a new goal ID on each press. | Completion waits for every item to save. The last step reports failures and enables the existing Dashboard button. Retries reuse the same IDs while the page stays mounted. |
 | BL-057 ✅ | Save Draft could record the calculated surplus for a goal after the user entered unreadable Adjust Reality text. | Save Draft used the fallback surplus without checking whether the adjustment text was invalid. | Save Draft shows the same correction message as Confirm before writing. The browser case reads back the draft and goal after unreadable, corrected and cleared input. |
 | BL-056 ✅ | Loading a legacy closure without a saved action cleared the person's current action and missing-money choice. | The load passed a missing action as null to the action-change handler. | Only a saved action goes through the action-change handler. The browser case loads a legacy draft with no action and verifies the saved rollover still carries zero. |
 | BL-055 ✅ | The Adjust Reality keypad could omit the minus key on iPhone. | The text input requested the decimal keypad even though negative adjustments are valid. | Adjust Reality uses the default keyboard. The browser case checks the missing input mode override and the Custom limit's decimal input mode. |
@@ -295,7 +296,7 @@ done, it does not belong there.
 | BL-O163 🔓 | Past Paid From balances may be wrong (was C2) | BL-O36. Typing the true balance is the likely fix, but read BL-O155 first. No decision recorded. |
 | BL-O164 🔓 | The loan repair card's figure cannot be trusted (was C3) | It counts rows that never harmed the loan. |
 | BL-O165 🔓 | The interest ticker writes an absolute balance and the whole loan map from the client's copy (rest of C4) | It can race a payment or another device. Narrow window. Out of scope for B2 by design. |
-| BL-O166 🔓 | Onboarding guesses a card's minimum and due day (was C6) | It can also finish even if a card failed to save. |
+| BL-O166 🔓 | Onboarding guesses a card's minimum and due day (was C6) | BL-059 fixed completion after a failed card save. The card defaults still need review. |
 | BL-O167 🔓 | A reserve can be released by typing a lower amount in Sinking Funds (was G1) | Nothing records why, and no spend action exists. |
 | BL-O168 🔓 | Nothing stops reserves from exceeding cash (was G2) |  |
 | BL-O169 🔓 | Lowering a goal below its month-close allocation blocks re-closing that month (was G3) |  |
@@ -390,6 +391,9 @@ done, it does not belong there.
 | BL-O303 🔓 | Firebase CLI 16 needs Java 25 (follow-up to BL-047) | CI and the deploy pin firebase-tools@15; the PC has 15.x with Java 21. Move all three to CLI 16 with Java 25 as one job, majors one at a time (BL-O8). |
 | BL-O304 🔓 | The Month End card adjustment and pay-card boxes hold NaN in state when cleared. | The card correction and payment handlers check `Number.isFinite` before writing. Input handling remains open. |
 | BL-O305 🔓 | A negative Adjust Reality value can hide a previously chosen Rollover, Goal or Debt action while leaving it selected. | The Action Plan switches to Deduct and Cover from Savings. A hidden rollover or debt choice can save. The goal close is refused with a nonpositive amount. Decide how to handle the hidden choice when the amount changes sign. |
+| BL-O306 🔓 | Partially saved onboarding accounts can survive a restarted or edited setup. | Reloading clears the form and re-entering an account generates a new ID. If returning to step 2 is added under D6, removing an entry from the form would leave any previously saved account in Firestore. |
+| BL-O307 🔓 | A permanent save failure keeps onboarding on step 4. | For example, a 60-character account name fails on every press. D6 is pending for returning to the account list and a separate retry button. |
+| BL-O308 🔓 | The standard Playwright project skips onboarding. | Add a browser project with onboarding enabled to exercise the real sign-up and finish flow. |
 
 ## Coverage notes
 
