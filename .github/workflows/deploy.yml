@@ -30,10 +30,11 @@ on:
           baseline-dry-run = report the payment baseline, change nothing.
           baseline-apply = back up, then create payment receipts (BL-O134).
           shapes-count = count saved data shapes and repair candidates, change nothing.
+          orphans-dry-run = report orphan cleanup candidates, change nothing.
           deploy = back up, then deploy.
         type: choice
         default: check
-        options: [check, export, baseline-dry-run, baseline-apply, shapes-count, deploy]
+        options: [check, export, baseline-dry-run, baseline-apply, shapes-count, orphans-dry-run, deploy]
       targets:
         description: "What to deploy (ignored when mode=check)."
         type: choice
@@ -100,7 +101,7 @@ jobs:
           fi
 
       - name: Require successful main CI
-        if: inputs.mode == 'deploy' || inputs.mode == 'baseline-apply' || inputs.mode == 'export' || inputs.mode == 'shapes-count'
+        if: inputs.mode == 'deploy' || inputs.mode == 'baseline-apply' || inputs.mode == 'export' || inputs.mode == 'shapes-count' || inputs.mode == 'orphans-dry-run'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -184,6 +185,16 @@ jobs:
       - name: Count saved data shapes and repair candidates
         if: inputs.mode == 'shapes-count'
         run: node functions/scripts/public-log.cjs --step shapes -- node functions/scripts/shapes-count.cjs --project purple-planning --all-users
+
+      - name: Install and build functions for orphan dry run
+        if: inputs.mode == 'orphans-dry-run'
+        run: |
+          npm ci --prefix functions
+          npm --prefix functions run build
+
+      - name: Report orphan cleanup candidates
+        if: inputs.mode == 'orphans-dry-run'
+        run: node functions/scripts/public-log.cjs --step orphans -- node functions/scripts/orphan-cleanup.cjs --project purple-planning --bucket purple-planning.firebasestorage.app
 
       # ── mode=check ─────────────────────────────────────────────────────────
       # Answers "is main actually live?" without touching anything.
