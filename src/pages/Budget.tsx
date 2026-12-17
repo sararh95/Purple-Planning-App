@@ -557,7 +557,7 @@ const BudgetScreen: React.FC = () => {
     const [deleteMessage, setDeleteMessage] = useState("Are you sure you want to delete this budget? This action cannot be undone.");
     const [deleteTitle, setDeleteTitle] = useState("Delete Budget Category?");
 
-    const handleRequestDelete = (id: string, isLocked: boolean = false) => {
+    const handleRequestDelete = (id: string, isLocked: boolean = false, category?: string) => {
         setDeleteId(id);
 
         if (isLocked) {
@@ -565,7 +565,9 @@ const BudgetScreen: React.FC = () => {
             setDeleteMessage("This month is LOCKED. Deleting this budget might affect your historical variance and reports.\n\nAre you sure you want to proceed?");
         } else {
             setDeleteTitle("Delete Budget Category?");
-            setDeleteMessage("Are you sure you want to delete this budget? This action cannot be undone.");
+            setDeleteMessage(category
+                ? `Delete ${category}? This cannot be undone.`
+                : "Are you sure you want to delete this budget? This action cannot be undone.");
         }
         setIsDeleteModalOpen(true);
     };
@@ -1017,7 +1019,11 @@ const BudgetScreen: React.FC = () => {
                                         <div className="size-10 rounded-xl bg-primary/5 dark:bg-white/5 flex items-center justify-center">
                                             <span className={`material-symbols-outlined ${color}`}>mail</span>
                                         </div>
-                                        <button onClick={() => deleteBudget(item.id || item.category)} className="opacity-0 group-hover:opacity-100 transition-opacity p-1 hover:bg-red-500/10 rounded-lg">
+                                        <button
+                                            aria-label={`Delete ${item.category}`}
+                                            onClick={() => handleRequestDelete(item.id || item.category, false, item.category)}
+                                            className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100 transition-opacity p-1 hover:bg-red-500/10 rounded-lg"
+                                        >
                                             <span className="material-symbols-outlined text-[var(--color-text-muted)] hover:text-red-500 text-[18px]">close</span>
                                         </button>
                                     </div>
@@ -1046,7 +1052,7 @@ const BudgetScreen: React.FC = () => {
                                         category
                                     </span>
                                 </div>
-                                <div className="flex-1">
+                                <div className="min-w-0 flex-1 [overflow-wrap:anywhere]">
                                     <h4 className="font-bold text-[var(--color-text-main)] text-sm">{item.category}</h4>
                                 </div>
                                 <div className="relative w-32">
@@ -1061,7 +1067,11 @@ const BudgetScreen: React.FC = () => {
                                         }}
                                     />
                                 </div>
-                                <button onClick={() => deleteBudget(item.id || item.category)} className="opacity-0 group-hover:opacity-100 transition-opacity p-2 hover:bg-red-500/10 rounded-lg">
+                                <button
+                                    aria-label={`Delete ${item.category}`}
+                                    onClick={() => handleRequestDelete(item.id || item.category, false, item.category)}
+                                    className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100 transition-opacity p-2 hover:bg-red-500/10 rounded-lg"
+                                >
                                     <span className="material-symbols-outlined text-[var(--color-text-muted)] hover:text-red-500 text-[20px]">delete</span>
                                 </button>
                             </div>

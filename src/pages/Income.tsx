@@ -765,22 +765,22 @@ const IncomeScreen: React.FC = () => {
                                                                         const isPaid = inv.status === 'paid';
                                                                         return (
                                                                             <div key={inv.id} className={`flex items-center justify-between group/inv p-2 rounded-lg transition-colors border border-transparent ${isPaid ? 'opacity-50' : 'hover:bg-[var(--color-background-light)] hover:border-[var(--color-surface-border)]'} `}>
-                                                                                <div className="flex items-center gap-3">
-                                                                                    <div className={`size-1 w-1 h-8 rounded-full ${isPaid ? 'bg-emerald-500' : 'bg-primary'} `}></div>
-                                                                                    <div>
+                                                                                <div className="flex min-w-0 items-center gap-3">
+                                                                                    <div className={`size-1 w-1 h-8 shrink-0 rounded-full ${isPaid ? 'bg-emerald-500' : 'bg-primary'} `}></div>
+                                                                                    <div className="min-w-0 [overflow-wrap:anywhere]">
                                                                                         <div className={`text-xs font-bold text-[var(--color-text-main)] ${isPaid ? 'line-through text-[var(--color-text-muted)]' : ''} `}>{inv.description}</div>
                                                                                         <div className="text-[10px] text-[var(--color-text-muted)]">
                                                                                             {isPaid ? 'Paid' : `Due: ${formatDateForDisplay(inv.dueDate)} `}
                                                                                         </div>
                                                                                     </div>
                                                                                 </div>
-                                                                                <div className="flex items-center gap-3">
+                                                                                <div className="flex shrink-0 items-center gap-3">
                                                                                     <span className={`text-sm font-bold ${isPaid ? 'text-emerald-500' : 'text-[var(--color-text-main)]'} `}>${inv.amount.toLocaleString()}</span>
                                                                                     {!isPaid ? (
                                                                                         <div className="flex items-center gap-1">
                                                                                             <button
                                                                                                 onClick={() => setInvoicePayment({ sourceId: source.id, invoiceId: inv.id })}
-                                                                                                className="px-2 py-1 bg-emerald-500/10 text-emerald-500 hover:bg-emerald-500 hover:text-white rounded text-[10px] font-bold transition-all opacity-0 group-hover/inv:opacity-100 uppercase tracking-wide"
+                                                                                                className="px-2 py-1 bg-emerald-500/10 text-emerald-500 hover:bg-emerald-500 hover:text-white rounded text-[10px] font-bold transition-all opacity-0 group-hover/inv:opacity-100 group-focus-within/inv:opacity-100 [@media(hover:none)]:opacity-100 uppercase tracking-wide"
                                                                                             >
                                                                                                 Mark Paid
                                                                                             </button>
@@ -788,7 +788,7 @@ const IncomeScreen: React.FC = () => {
                                                                                                 onClick={() => {
                                                                                                     if (window.confirm('Delete this invoice?')) deleteInvoice(source.id, inv.id);
                                                                                                 }}
-                                                                                                className="p-1 text-[var(--color-text-muted)] hover:text-red-500 hover:bg-red-500/10 rounded transition-all opacity-0 group-hover/inv:opacity-100"
+                                                                                                className="p-1 text-[var(--color-text-muted)] hover:text-red-500 hover:bg-red-500/10 rounded transition-all opacity-0 group-hover/inv:opacity-100 group-focus-within/inv:opacity-100 [@media(hover:none)]:opacity-100"
                                                                                                 title="Delete Invoice"
                                                                                             >
                                                                                                 <Trash2 size={14} />

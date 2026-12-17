@@ -41,11 +41,10 @@ const SinkingFundCard: React.FC<SinkingFundCardProps> = ({ fund, onContribute, o
                     </div>
                 </div>
 
-                {/* Edit Button (Visible on Hover) */}
                 <button
                     aria-label={`Edit ${fund.name}`}
                     onClick={() => onEdit(fund)}
-                    className="opacity-0 group-hover:opacity-100 p-2 text-[var(--color-text-muted)] hover:text-[var(--color-text-main)] hover:bg-[var(--color-surface-hover)] rounded-lg transition-all"
+                    className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100 p-2 text-[var(--color-text-muted)] hover:text-[var(--color-text-main)] hover:bg-[var(--color-surface-hover)] rounded-lg transition-all"
                 >
                     <span className="material-symbols-outlined text-[18px]">edit</span>
                 </button>
