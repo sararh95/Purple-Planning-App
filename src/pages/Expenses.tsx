@@ -2,6 +2,7 @@ import React, { useState, useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import { getCurrentMonthId, formatCurrency } from '../utils';
 import { getTodayLocalDateString, parseLocalDate, monthKeyOf } from '../utils/dateUtils';
+import { shiftMonth } from '../utils/monthShift';
 import { isDebtPayment, paymentStatusFor } from '../utils/paymentStatus';
 import { dashboardBudgets } from '../utils/dashboardData';
 import { spendingTotals } from '../utils/spendingTotals';
@@ -301,11 +302,7 @@ const ExpensesScreen: React.FC = () => {
                     {timeRange === 'Monthly' && (
                         <div className="flex items-center gap-1">
                             <button
-                                onClick={() => {
-                                    const newMonth = new Date(selectedMonth);
-                                    newMonth.setMonth(selectedMonth.getMonth() - 1);
-                                    setSelectedMonth(newMonth);
-                                }}
+                                onClick={() => setSelectedMonth(shiftMonth(selectedMonth, -1))}
                                 className="p-1.5 hover:bg-[var(--color-surface-border)]/50 rounded-lg transition-colors"
                             >
                                 <ChevronDown size={14} className="text-[var(--color-text-muted)] rotate-90" />
@@ -318,11 +315,7 @@ const ExpensesScreen: React.FC = () => {
                                 {selectedMonth.toLocaleDateString('en-US', { month: 'short', year: 'numeric' })}
                             </button>
                             <button
-                                onClick={() => {
-                                    const newMonth = new Date(selectedMonth);
-                                    newMonth.setMonth(selectedMonth.getMonth() + 1);
-                                    setSelectedMonth(newMonth);
-                                }}
+                                onClick={() => setSelectedMonth(shiftMonth(selectedMonth, 1))}
                                 className="p-1.5 hover:bg-[var(--color-surface-border)]/50 rounded-lg transition-colors"
                             >
                                 <ChevronDown size={14} className="text-[var(--color-text-muted)] -rotate-90" />

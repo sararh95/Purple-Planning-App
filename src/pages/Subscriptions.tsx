@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { getCurrentMonthId, formatCurrency } from '../utils';
 import { formatDateForDisplay, getTodayLocalDateString, parseLocalDate } from '../utils/dateUtils';
+import { shiftMonth } from '../utils/monthShift';
 import { activeSubscriptions, isSubscriptionActiveOn, subscriptionStateOn, monthlyCostOf } from '../utils/subscriptionStatus';
 import { useFinance } from '../context/FinanceContext';
 import { Subscription } from '../types';
@@ -277,11 +278,7 @@ const SubscriptionsScreen: React.FC = () => {
                     {/* Month Picker */}
                     <div className="flex items-center gap-1 mr-4">
                         <button
-                            onClick={() => {
-                                const newMonth = new Date(selectedMonth);
-                                newMonth.setMonth(selectedMonth.getMonth() - 1);
-                                setSelectedMonth(newMonth);
-                            }}
+                            onClick={() => setSelectedMonth(shiftMonth(selectedMonth, -1))}
                             className="p-1.5 hover:bg-[var(--color-surface-border)]/50 rounded-lg transition-colors"
                         >
                             <ChevronDown size={14} className="text-[var(--color-text-muted)] rotate-90" />
@@ -294,11 +291,7 @@ const SubscriptionsScreen: React.FC = () => {
                             {selectedMonth.toLocaleDateString('en-US', { month: 'short', year: 'numeric' })}
                         </button>
                         <button
-                            onClick={() => {
-                                const newMonth = new Date(selectedMonth);
-                                newMonth.setMonth(selectedMonth.getMonth() + 1);
-                                setSelectedMonth(newMonth);
-                            }}
+                            onClick={() => setSelectedMonth(shiftMonth(selectedMonth, 1))}
                             className="p-1.5 hover:bg-[var(--color-surface-border)]/50 rounded-lg transition-colors"
                         >
                             <ChevronDown size={14} className="text-[var(--color-text-muted)] -rotate-90" />
