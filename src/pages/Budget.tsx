@@ -522,8 +522,8 @@ const BudgetScreen: React.FC = () => {
             count++;
         }
         for (const sentence of skipped.values()) toast.error(sentence);
-        if (saved) toast.success(`Imported ${count} global categories to ${currentMonthLabel}!`);
-        return saved;
+        if (saved && count > 0) toast.success(`Imported ${count} global categories to ${currentMonthLabel}!`);
+        return saved && (count > 0 || skipped.size === 0);
     };
 
     // 2. Copy Previous Month

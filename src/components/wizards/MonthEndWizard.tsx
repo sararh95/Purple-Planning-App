@@ -200,7 +200,7 @@ const MonthEndWizard: React.FC<MonthEndWizardProps> = ({ month, onClose }) => {
     };
 
     const handleCreateBudget = async (txId: string) => {
-        if (!newBudget.category || newBudget.limit <= 0) {
+        if (!newBudget.category.trim() || newBudget.limit <= 0) {
             toast.error('Please enter a name and limit');
             return;
         }
