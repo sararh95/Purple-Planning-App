@@ -12,6 +12,7 @@ import { spendContribution, transactionMatchesBudget } from '../../../functions/
 import { isLegacyMonthCarry } from '../../utils/budgetLogic';
 import { cardPaymentBreakdown } from '../../utils/spendingTotals';
 import { budgetDocId } from '../../utils/budgetId';
+import { carryFor, closeChoiceProblem, missingMoneyAfterActionChange, parseMoneyInput } from '../../utils/monthEndRules';
 
 interface MonthEndWizardProps {
     month: Date; // The month we are closing (e.g., Jan 1st)
@@ -19,6 +20,7 @@ interface MonthEndWizardProps {
 }
 
 type WizardStep = 'reconciliation' | 'income-audit' | 'credit-card-review' | 'financial-health' | 'budget-prep' | 'summary';
+type VarianceAction = MonthlyClosure['selectedAction'] | null;
 
 const MonthEndWizard: React.FC<MonthEndWizardProps> = ({ month, onClose }) => {
     const navigate = useNavigate();
@@ -43,18 +45,34 @@ const MonthEndWizard: React.FC<MonthEndWizardProps> = ({ month, onClose }) => {
     const [step, setStep] = useState<WizardStep>('reconciliation');
     const [creatingBudgetFor, setCreatingBudgetFor] = useState<string | null>(null);
     const [newBudget, setNewBudget] = useState<{ category: string, limit: number, type: 'need' | 'want' | 'savings' }>({ category: '', limit: 0, type: 'want' });
-    const [selectedVarianceAction, setSelectedVarianceAction] = useState<'rollover' | 'debt' | 'deduct' | 'savings' | 'sinking_fund' | null>(null);
+    const [{ action: selectedVarianceAction, missingMoney: isPhantomSurplus }, setVarianceChoice] = useState<{
+        action: VarianceAction;
+        missingMoney: boolean;
+    }>({ action: null, missingMoney: false });
     const [targetSinkingFundId, setTargetSinkingFundId] = useState<string | null>(null);
-    const [adjustedVariance, setAdjustedVariance] = useState<number | null>(null);
+    const [adjustmentInput, setAdjustmentInput] = useState<string | number | null>(null);
     const [isEditingVariance, setIsEditingVariance] = useState(false);
-    const [isPhantomSurplus, setIsPhantomSurplus] = useState(false); // New: Handle "Ghost Money"
+    const [closeProblem, setCloseProblem] = useState<string | null>(null);
+
+    const chooseVarianceAction = React.useCallback((action: VarianceAction) => {
+        setVarianceChoice(previous => ({
+            action,
+            missingMoney: missingMoneyAfterActionChange(previous.missingMoney, previous.action, action),
+        }));
+        setCloseProblem(null);
+    }, []);
+    const setIsPhantomSurplus = (missingMoney: boolean) => {
+        setVarianceChoice(previous => ({ ...previous, missingMoney }));
+        setCloseProblem(null);
+    };
 
     // Budget Prep State
     const [budgetInsights, setBudgetInsights] = useState<BudgetInsight[]>([]);
 
     const [budgetActionMap, setBudgetActionMap] = useState<Record<string, 'keep' | 'update' | 'custom'>>({});
-    const [customAmounts, setCustomAmounts] = useState<Record<string, number>>({});
+    const [customTexts, setCustomTexts] = useState<Record<string, string>>({});
     const [editingCategory, setEditingCategory] = useState<string | null>(null);
+    const [showCustomError, setShowCustomError] = useState(false);
     const [isLoadingInsights, setIsLoadingInsights] = useState(false);
 
     // AI Categorization State
@@ -69,21 +87,23 @@ const MonthEndWizard: React.FC<MonthEndWizardProps> = ({ month, onClose }) => {
     // Check for existing closure (Draft or Final)
     const closureId = `${month.getFullYear()}-${String(month.getMonth() + 1).padStart(2, '0')}`;
     const existingClosure = useMemo(() => monthlyClosures.find(c => c.id === closureId), [monthlyClosures, closureId]);
-
+    const adjustedVariance = typeof adjustmentInput === 'string'
+        ? parseMoneyInput(adjustmentInput, true)
+        : adjustmentInput;
 
     // Initialize state from existing closure if available
     React.useEffect(() => {
         if (existingClosure) {
-            if (existingClosure.selectedAction) setSelectedVarianceAction(existingClosure.selectedAction);
+            chooseVarianceAction(existingClosure.selectedAction ?? null);
             setTargetSinkingFundId(existingClosure.targetGoalId || null);
-            if (existingClosure.adjustedSurplus !== undefined) setAdjustedVariance(existingClosure.adjustedSurplus);
+            if (existingClosure.adjustedSurplus !== undefined) setAdjustmentInput(existingClosure.adjustedSurplus);
 
             // If finalized, jump straight to summary (Review Mode)
             if (existingClosure.status === 'finalized') {
                 setStep('summary');
             }
         }
-    }, [existingClosure]);
+    }, [existingClosure, chooseVarianceAction]);
 
     // --- STEP 1: RECONCILIATION DATA ---
     const problemTransactions = useMemo(() => {
@@ -276,13 +296,35 @@ const MonthEndWizard: React.FC<MonthEndWizardProps> = ({ month, onClose }) => {
         }
     };
 
+    const customAmounts = Object.fromEntries(
+        Object.entries(customTexts).map(([category, text]) => [category, parseMoneyInput(text, false)] as const),
+    );
+    const isInvalidCustom = (category: string) =>
+        Boolean(customTexts[category]?.trim()) && customAmounts[category] === null;
+
+    const finishCustom = (category: string) => {
+        const invalid = isInvalidCustom(category);
+        setShowCustomError(invalid);
+        if (invalid) return;
+        setBudgetActionMap(prev => ({ ...prev, [category]: customAmounts[category] == null ? 'keep' : 'custom' }));
+        setEditingCategory(null);
+    };
+
     const handlePrepareBudgets = async () => {
         if (isSaving || isLoadingInsights) return;
+        const invalidCategory = Object.keys(budgetActionMap).find(category =>
+            budgetActionMap[category] === 'custom' && isInvalidCustom(category),
+        );
+        if (invalidCategory !== undefined) {
+            setEditingCategory(invalidCategory);
+            setShowCustomError(true);
+            return;
+        }
         const nextMonth = formatLocalDateString(new Date(month.getFullYear(), month.getMonth() + 1, 1)).slice(0, 7);
         const planned = closingBudgets.filter(budget => !budgets.some(existing => existing.month === nextMonth && existing.category === budget.category)).map(budget => {
             const insight = budgetInsights.find(row => row.categoryId === budget.category);
             const action = budgetActionMap[budget.category];
-            const limit = action === 'custom' ? customAmounts[budget.category] : action === 'update' ? insight?.suggestedLimit : budget.limit;
+            const limit = action === 'custom' ? customAmounts[budget.category] ?? budget.limit : action === 'update' ? insight?.suggestedLimit : budget.limit;
             return { ...budget, id: budgetDocId(budget.category, nextMonth), month: nextMonth, limit, spent: 0 };
         });
         setIsSaving(true);
@@ -293,10 +335,14 @@ const MonthEndWizard: React.FC<MonthEndWizardProps> = ({ month, onClose }) => {
     };
 
     const handleCloseMonth = async () => {
-        if (!selectedVarianceAction || isSaving) return;
+        if (isSaving) return;
+        const carry = carryFor({ variance, adjusted: adjustedVariance, action: selectedVarianceAction, missingMoney: isPhantomSurplus });
+        const problem = closeChoiceProblem({ action: selectedVarianceAction, targetGoalId: targetSinkingFundId, carry });
+        setCloseProblem(problem);
+        if (problem || !selectedVarianceAction) return;
         const closure: MonthlyClosure = {
             id: closureId, isClosed: true, status: 'finalized', dateClosed: new Date().toISOString(),
-            totalSpend, totalLimit, surplus: isPhantomSurplus ? 0 : effectiveVariance,
+            totalSpend, totalLimit, surplus: carry,
             adjustedSurplus: adjustedVariance ?? undefined, selectedAction: selectedVarianceAction,
             targetGoalId: selectedVarianceAction === 'sinking_fund' ? targetSinkingFundId || undefined : undefined,
             notes: 'Closed via Wizard; carry is a budget allowance and goal funding earmarks existing cash.'
@@ -822,22 +868,26 @@ const MonthEndWizard: React.FC<MonthEndWizardProps> = ({ month, onClose }) => {
                                         <div className="flex flex-col">
                                             <label className="text-[10px] text-[var(--color-text-muted)] font-bold">AMOUNT TO ALLOCATE</label>
                                             <input
-                                                type="number"
+                                                type="text"
+                                                inputMode="decimal"
                                                 autoFocus
-                                                value={adjustedVariance !== null ? adjustedVariance : variance}
-                                                onChange={(e) => setAdjustedVariance(parseFloat(e.target.value))}
+                                                value={adjustmentInput ?? variance}
+                                                onChange={(e) => setAdjustmentInput(e.target.value)}
                                                 className="bg-transparent text-sm font-bold w-24 outline-none border-b border-primary/50 text-[var(--color-text-main)]"
                                             />
                                         </div>
                                         <button
-                                            onClick={() => setIsEditingVariance(false)}
+                                            onClick={() => {
+                                                if (typeof adjustmentInput === 'string' && !adjustmentInput.trim()) setAdjustmentInput(null);
+                                                setIsEditingVariance(false);
+                                            }}
                                             className="size-6 bg-emerald-500 text-white rounded-full flex items-center justify-center hover:bg-emerald-600"
                                         >
                                             <span className="material-symbols-outlined text-[14px]">check</span>
                                         </button>
                                         <button
                                             onClick={() => {
-                                                setAdjustedVariance(null);
+                                                setAdjustmentInput(null);
                                                 setIsEditingVariance(false);
                                             }}
                                             className="size-6 bg-[var(--color-surface-border)] text-[var(--color-text-muted)] rounded-full flex items-center justify-center hover:bg-rose-500 hover:text-white"
@@ -857,7 +907,7 @@ const MonthEndWizard: React.FC<MonthEndWizardProps> = ({ month, onClose }) => {
                                         </button>
                                         {adjustedVariance === null && variance > 0 && (
                                             <button
-                                                onClick={() => setAdjustedVariance(0)}
+                                                onClick={() => setAdjustmentInput('0')}
                                                 className="text-xs font-bold text-[var(--color-text-muted)] hover:text-rose-500 flex items-center gap-1 ml-2"
                                             >
                                                 <span className="material-symbols-outlined text-[14px]">money_off</span>
@@ -884,7 +934,7 @@ const MonthEndWizard: React.FC<MonthEndWizardProps> = ({ month, onClose }) => {
                                 {effectiveVariance >= 0 ? (
                                     <div className="space-y-3">
                                         <button
-                                            onClick={() => setSelectedVarianceAction('rollover')}
+                                            onClick={() => chooseVarianceAction('rollover')}
                                             className={`w-full p-4 flex items-center justify-between border rounded-xl transition-all ${selectedVarianceAction === 'rollover'
                                                 ? 'bg-emerald-500/10 border-emerald-500 ring-1 ring-emerald-500 shadow-sm'
                                                 : 'bg-[var(--color-background-surface)] border-[var(--color-surface-border)] hover:bg-[var(--color-surface-hover)]'
@@ -903,7 +953,7 @@ const MonthEndWizard: React.FC<MonthEndWizardProps> = ({ month, onClose }) => {
                                         </button>
 
                                         <button
-                                            onClick={() => setSelectedVarianceAction('sinking_fund')}
+                                            onClick={() => chooseVarianceAction('sinking_fund')}
                                             className={`w-full p-4 flex items-center justify-between border rounded-xl transition-all ${selectedVarianceAction === 'sinking_fund'
                                                 ? 'bg-purple-500/10 border-purple-500 ring-1 ring-purple-500 shadow-sm'
                                                 : 'bg-[var(--color-background-surface)] border-[var(--color-surface-border)] hover:bg-[var(--color-surface-hover)]'
@@ -938,7 +988,7 @@ const MonthEndWizard: React.FC<MonthEndWizardProps> = ({ month, onClose }) => {
                                         )}
 
                                         <button
-                                            onClick={() => setSelectedVarianceAction('debt')}
+                                            onClick={() => chooseVarianceAction('debt')}
                                             className={`w-full p-4 flex items-center justify-between border rounded-xl transition-all ${selectedVarianceAction === 'debt'
                                                 ? 'bg-blue-500/10 border-blue-500 ring-1 ring-blue-500 shadow-sm'
                                                 : 'bg-[var(--color-background-surface)] border-[var(--color-surface-border)] hover:bg-[var(--color-surface-hover)]'
@@ -959,7 +1009,7 @@ const MonthEndWizard: React.FC<MonthEndWizardProps> = ({ month, onClose }) => {
                                 ) : (
                                     <div className="space-y-2">
                                         <button
-                                            onClick={() => setSelectedVarianceAction('deduct')}
+                                            onClick={() => chooseVarianceAction('deduct')}
                                             className={`w-full p-3 flex items-center justify-between border rounded-lg transition-all ${selectedVarianceAction === 'deduct'
                                                 ? 'bg-rose-500/20 border-rose-500 ring-1 ring-rose-500 shadow-sm'
                                                 : 'bg-[var(--color-background-surface)] border-[var(--color-surface-border)] hover:bg-[var(--color-surface-hover)]'
@@ -969,7 +1019,7 @@ const MonthEndWizard: React.FC<MonthEndWizardProps> = ({ month, onClose }) => {
                                             <span className="text-xs bg-rose-500 text-white px-2 py-0.5 rounded-full">Recommended</span>
                                         </button>
                                         <button
-                                            onClick={() => setSelectedVarianceAction('savings')}
+                                            onClick={() => chooseVarianceAction('savings')}
                                             className={`w-full p-3 flex items-center justify-between border rounded-lg transition-all ${selectedVarianceAction === 'savings'
                                                 ? 'bg-rose-500/20 border-rose-500 ring-1 ring-rose-500 shadow-sm'
                                                 : 'bg-[var(--color-background-surface)] border-[var(--color-surface-border)] hover:bg-[var(--color-surface-hover)]'
@@ -1013,8 +1063,9 @@ const MonthEndWizard: React.FC<MonthEndWizardProps> = ({ month, onClose }) => {
                                         </div>
 
                                         {/* Variable Category Adjustments */}
-                                        {budgetInsights.map(insight => (
-                                            <div key={insight.categoryId} className="bg-[var(--color-background-main)] p-4 rounded-xl border border-[var(--color-surface-border)]">
+                                        {budgetInsights.map(insight => {
+                                            const customLimit = customAmounts[insight.categoryId];
+                                            return <div key={insight.categoryId} className="bg-[var(--color-background-main)] p-4 rounded-xl border border-[var(--color-surface-border)]">
                                                 <div className="flex justify-between items-start mb-2">
                                                     <div>
                                                         <div className="font-bold text-[var(--color-text-main)] uppercase text-xs tracking-wider">{insight.categoryId}</div>
@@ -1062,29 +1113,22 @@ const MonthEndWizard: React.FC<MonthEndWizardProps> = ({ month, onClose }) => {
                                                     )}
 
                                                     {/* CUSTOM EDIT BUTTON */}
-                                                    <div className={`relative ${editingCategory === insight.categoryId ? 'flex-[1.5]' : ''} transition-all duration-300`}>
+                                                    <div className={`relative ${editingCategory === insight.categoryId ? 'min-w-14 flex-[1.5]' : ''} transition-all duration-300`}>
                                                         {editingCategory === insight.categoryId ? (
-                                                            <div className="flex items-center bg-[var(--color-background-surface)] border border-primary rounded-xl px-3 py-2.5 animate-in fade-in zoom-in-95">
+                                                            <div className="flex items-center bg-[var(--color-background-surface)] border border-primary rounded-xl px-2 py-2.5 sm:px-3 animate-in fade-in zoom-in-95">
                                                                 <span className="text-slate-400 mr-1">$</span>
                                                                 <input
-                                                                    type="number"
+                                                                    type="text"
+                                                                    inputMode="decimal"
                                                                     autoFocus
-                                                                    className="w-full bg-transparent outline-none font-bold text-[var(--color-text-main)]"
+                                                                    className="min-w-0 w-full bg-transparent outline-none font-bold text-[var(--color-text-main)]"
                                                                     placeholder="0.00"
-                                                                    value={customAmounts[insight.categoryId] || ''}
-                                                                    onChange={(e) => {
-                                                                        const val = parseFloat(e.target.value);
-                                                                        setCustomAmounts(prev => ({ ...prev, [insight.categoryId]: val }));
-                                                                        setBudgetActionMap(prev => ({ ...prev, [insight.categoryId]: 'custom' }));
-                                                                    }}
-                                                                    onBlur={() => {
-                                                                        if (!customAmounts[insight.categoryId]) {
-                                                                            setBudgetActionMap(prev => ({ ...prev, [insight.categoryId]: 'keep' }));
-                                                                        }
-                                                                        setEditingCategory(null);
-                                                                    }}
+                                                                    value={customTexts[insight.categoryId] ?? ''}
+                                                                    aria-invalid={showCustomError && isInvalidCustom(insight.categoryId)}
+                                                                    onChange={(e) => setCustomTexts(prev => ({ ...prev, [insight.categoryId]: e.target.value }))}
+                                                                    onBlur={() => finishCustom(insight.categoryId)}
                                                                     onKeyDown={(e) => {
-                                                                        if (e.key === 'Enter') setEditingCategory(null);
+                                                                        if (e.key === 'Enter') finishCustom(insight.categoryId);
                                                                     }}
                                                                 />
                                                             </div>
@@ -1092,9 +1136,10 @@ const MonthEndWizard: React.FC<MonthEndWizardProps> = ({ month, onClose }) => {
                                                             <button
                                                                 onClick={() => {
                                                                     setEditingCategory(insight.categoryId);
-                                                                    setCustomAmounts(prev => ({
+                                                                    setShowCustomError(false);
+                                                                    setCustomTexts(prev => ({
                                                                         ...prev,
-                                                                        [insight.categoryId]: prev[insight.categoryId] || budgets.find(b => b.category === insight.categoryId)?.limit || 0
+                                                                        [insight.categoryId]: prev[insight.categoryId] || String(budgets.find(b => b.category === insight.categoryId)?.limit ?? 0),
                                                                     }));
                                                                     setBudgetActionMap(prev => ({ ...prev, [insight.categoryId]: 'custom' }));
                                                                 }}
@@ -1104,8 +1149,8 @@ const MonthEndWizard: React.FC<MonthEndWizardProps> = ({ month, onClose }) => {
                                                                     }`}
                                                                 title="Custom Amount"
                                                             >
-                                                                {budgetActionMap[insight.categoryId] === 'custom' ? (
-                                                                    <span className="text-sm">{formatCurrency(customAmounts[insight.categoryId])}</span>
+                                                                {budgetActionMap[insight.categoryId] === 'custom' && customLimit != null ? (
+                                                                    <span className="text-sm">{formatCurrency(customLimit)}</span>
                                                                 ) : (
                                                                     <span className="material-symbols-outlined text-[18px]">edit</span>
                                                                 )}
@@ -1113,8 +1158,11 @@ const MonthEndWizard: React.FC<MonthEndWizardProps> = ({ month, onClose }) => {
                                                         )}
                                                     </div>
                                                 </div>
-                                            </div>
-                                        ))}
+                                                {editingCategory === insight.categoryId && showCustomError && isInvalidCustom(insight.categoryId) && (
+                                                    <p role="alert" className="mt-2 text-xs text-rose-500">Enter a number of 0 or more.</p>
+                                                )}
+                                            </div>;
+                                        })}
                                     </>
                                 )}
                             </div>
@@ -1184,7 +1232,10 @@ const MonthEndWizard: React.FC<MonthEndWizardProps> = ({ month, onClose }) => {
                             if (step === 'credit-card-review') setStep('income-audit');
                             if (step === 'financial-health') setStep('credit-card-review');
                             if (step === 'budget-prep') setStep('financial-health');
-                            if (step === 'summary') setStep('budget-prep');
+                            if (step === 'summary') {
+                                setCloseProblem(null);
+                                setStep('budget-prep');
+                            }
                         }}
                         disabled={step === 'reconciliation'}
                         className="px-4 py-2 text-sm text-[var(--color-text-muted)] hover:text-[var(--color-text-main)] disabled:opacity-50 flex items-center gap-1"
@@ -1244,6 +1295,9 @@ const MonthEndWizard: React.FC<MonthEndWizardProps> = ({ month, onClose }) => {
                         </div>
                     )}
                 </div>
+                {step === 'summary' && closeProblem && (
+                    <p role="alert" className="px-6 pb-4 text-right text-sm text-rose-500">{closeProblem}</p>
+                )}
             </fieldset>
         </div >
     );
