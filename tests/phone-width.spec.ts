@@ -365,3 +365,52 @@ test('Expenses range and liabilities controls fit at 390px', async ({ page, requ
     await pictures(page, testInfo, 'expenses');
     fits('Expenses', result);
 });
+
+test('Attack Plan keeps a long debt name and Focus badge in the row at 390px', async ({ page, request }, testInfo) => {
+    await signUp(page, 'phone-attack-plan');
+    const data = await financeEmulator(page, request);
+    await data.set('debts/card', { ...debt, name: debtName });
+    await page.goto('/#/debt');
+    const title = heading(page, 'Debt Payoff Calculator');
+    await expect(title).toBeVisible();
+    const plan = parent(heading(page, /\bAttack Plan\b/));
+    const name = plan.getByText(debtName, { exact: true });
+    const focus = plan.getByText('Focus', { exact: true });
+    await expect(name).toBeVisible();
+    const result = await measure(page, title.locator('xpath=ancestor::header[1]'), {
+        'Attack Plan debt name': name,
+        'Focus badge': focus,
+    }, {
+        'Attack Plan row': {
+            box: parent(focus),
+            items: ['Attack Plan debt name', 'Focus badge'],
+            text: ['Attack Plan debt name'],
+        },
+    });
+    await pictures(page, testInfo, 'attack-plan', plan);
+    fits('Attack Plan long name', result);
+});
+
+test('Motivation keeps a long fund name and View Fund button in the card at 390px', async ({ page, request }, testInfo) => {
+    await signUp(page, 'phone-motivation');
+    const data = await financeEmulator(page, request);
+    const name = 'ReplacementFundForHouseholdWaterHeater';
+    await data.set('goals/replacement', {
+        id: 'replacement', name, targetAmount: 600, savedAmount: 50, deadline: '2030-06-01',
+        monthlyContribution: 25, icon: 'savings', color: 'text-purple-500', frequency: 'monthly',
+    });
+    await page.goto('/#/sinking-funds');
+    const title = heading(page, 'Sinking Funds');
+    await expect(title).toBeVisible();
+    const header = parent(button(page, 'Create New Fund')).filter({ has: title });
+    const action = button(page, 'View Fund');
+    const card = parent(action);
+    const displayedName = card.getByText(`"${name}"`, { exact: true });
+    await expect(displayedName).toBeVisible();
+    const result = await measure(page, header, {
+        'Motivation fund name': displayedName,
+        'View Fund': action,
+    }, { 'Motivation card': { box: card, items: ['Motivation fund name', 'View Fund'] } });
+    await pictures(page, testInfo, 'motivation', card);
+    fits('Motivation long name', result);
+});
