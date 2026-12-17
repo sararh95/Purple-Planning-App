@@ -278,3 +278,67 @@ for (const value of [0, -25]) {
         expect(await finalized(data)).toMatchObject({ adjustedSurplus: value, surplus: value });
     });
 }
+
+test('MF-1 invalid Adjust Reality blocks a goal close until the adjustment is corrected', async ({ page, request }, info) => {
+    const data = await seed(page, request);
+    await openHealth(page);
+    await button(page, /Adjust Reality/).click();
+    await amountBox(page).fill('25x');
+    await button(page, /^check$/).click();
+    await button(page, /Save to Sinking Fund/).click();
+    await wizard(page).getByRole('combobox').selectOption('trip');
+    await openBudgetPrep(page);
+    await review(page);
+
+    const reason = wizard(page).getByRole('alert').filter({
+        hasText: 'Go back to Financial Health and enter a valid amount or clear the adjustment.',
+    });
+    await confirm(page).click();
+    await expect(reason.or(page.getByText(`${previousName} closed`, { exact: true }))).toBeVisible();
+    expect({
+        reason: await reason.isVisible(),
+        closure: (await data.get(closurePath))?.status ?? null,
+        goalSavedAmount: (await data.get('goals/trip'))?.savedAmount,
+    }, 'Invalid Adjust Reality shows a reason and leaves the closure and goal untouched').toEqual({
+        reason: true, closure: null, goalSavedAmount: 100,
+    });
+    await pictures(page, info, 'invalid-adjustment');
+
+    await backToHealth(page);
+    await button(page, /Edit Adjustment/).click();
+    await expect(amountBox(page)).toHaveValue('25x');
+    await amountBox(page).fill('25');
+    await button(page, /^check$/).click();
+    await openBudgetPrep(page);
+    await review(page);
+    await expect(reason).toHaveCount(0);
+    await confirm(page).click();
+    expect(await finalized(data)).toMatchObject({ status: 'finalized', adjustedSurplus: 25, surplus: 25, selectedAction: 'sinking_fund' });
+    expect(await data.get('goals/trip')).toMatchObject({ savedAmount: 125 });
+});
+
+test('MF-2 Adjust Reality uses the default keyboard and Custom keeps decimal input', async ({ page, request }) => {
+    await seed(page, request);
+    await openHealth(page);
+    await button(page, /Adjust Reality/).click();
+    expect(await amountBox(page).getAttribute('inputmode'), 'Adjust Reality has no inputMode override').toBeNull();
+    await amountBox(page).fill('-25');
+    await expect(button(page, /Deduct from Next Month/)).toBeVisible();
+    await openBudgetPrep(page);
+    await pencil(page).click();
+    await expect(customBox(page)).toHaveAttribute('inputmode', 'decimal');
+});
+
+test('MF-3 loading a legacy draft without an action keeps the current choice and Zero Carry', async ({ page, request }) => {
+    const data = await seed(page, request);
+    await openHealth(page);
+    await enableGhostMoney(page);
+
+    const { selectedAction: _omitted, ...legacyDraft } = draft(175);
+    await data.set(closurePath, legacyDraft);
+    await expect(wizard(page).getByRole('heading', { name: `Preparing ${previousName}` })).toBeVisible();
+    await expect(wizard(page).getByText(/remainder\. Confirm the amount/)).toContainText('$175.00');
+    expect(await wizard(page).getByText(/Zero Carry/).isVisible(), 'A legacy draft with no action keeps Zero Carry').toBe(true);
+    await confirm(page).click();
+    expect(await finalized(data)).toMatchObject({ selectedAction: 'rollover', surplus: 0, carryAmount: 0 });
+});
