@@ -27,6 +27,16 @@ const cutoverEnv = 'PAYMENT_BASELINE_EMULATOR_CUTOVER';
 const oldCutover = '4102444800:0'; // 2100-01-01, after the emulator writes in the legacy fixtures.
 beforeEach(() => { process.env[cutoverEnv] = oldCutover; });
 
+test('the named baseline accepts a dry completeness check', () => {
+    const result = spawnSync(process.execPath, [path.join(__dirname, 'payment-baseline.cjs'),
+        '--project', 'demo-purple-planning', '--user', 'fixture-named-empty',
+        '--database', 'r0-20261217', '--require-complete',
+    ], { encoding: 'utf8', windowsHide: true });
+    assert.ifError(result.error);
+    assert.equal(result.stdout, 'Totals: 1 user(s), 0 skipped, 0 transactions, 0 already had receipts, 0 to create, 0 created, 0 mismatches, 0 after cutover without receipts\n');
+    assert.equal(result.status, 0);
+});
+
 let sequence = 0;
 async function legacyUser(name) {
     const uid = `baseline-${name}-${Date.now()}`;
