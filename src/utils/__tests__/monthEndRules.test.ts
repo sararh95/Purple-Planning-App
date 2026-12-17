@@ -91,3 +91,19 @@ describe('monthEndRules', () => {
         });
     }
 });
+
+describe('month-end choice and amount together', () => {
+    it('uses calculated carry when the Adjust Reality text is cleared', () => {
+        const adjusted = f.parseMoneyInput(' ', true);
+        expect(f.carryFor({ variance: 300, adjusted, action: 'rollover', missingMoney: false })).toBe(300);
+    });
+
+    it('checks the goal against the zero adjustment even after changing the action', () => {
+        const action = 'sinking_fund';
+        const missingMoney = f.missingMoneyAfterActionChange(true, 'rollover', action);
+        const adjusted = f.parseMoneyInput('0', true);
+        const carry = f.carryFor({ variance: 300, adjusted, action, missingMoney });
+        expect(carry).toBe(0);
+        expect(f.closeChoiceProblem({ action, targetGoalId: 'trip', carry })).toBe(M4);
+    });
+});
