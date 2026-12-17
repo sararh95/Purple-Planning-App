@@ -291,7 +291,12 @@ test('orphan dry run against isolated Firestore, Auth and Storage emulators', as
 
         await t.test('hash and recent activity include a root write and a descendant write', async () => {
             const fixtureNow = lastSeedMillis + 1 + 30 * 86400000;
-            const read = () => withPreload(`Date.now = () => ${fixtureNow};`, preload => successLines(run(args, { preload })));
+            const factsModule = require.resolve('../lib/orphanCleanup');
+            const read = () => withPreload(`
+                const facts = require(${JSON.stringify(factsModule)});
+                const calculate = facts.orphanFacts;
+                facts.orphanFacts = input => calculate({ ...input, nowMillis: ${fixtureNow} });
+            `, preload => successLines(run(args, { preload })));
             const before = read();
             assert.match(before[1], /written in the last 30 days 0$/);
             assert.equal(read()[4], before[4], 'unchanged data has the same hash');
