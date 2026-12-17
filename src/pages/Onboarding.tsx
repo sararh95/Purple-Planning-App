@@ -4,8 +4,9 @@ import { useNavigate } from 'react-router-dom';
 import { useFinance } from '../context/FinanceContext';
 import { useAuth } from '../context/AuthContext';
 import { Check, ChevronRight, Shield, Lock, Wallet, Home, Plane, TrendingUp, AlertCircle, Sparkles, User, ArrowRight, Plus, Trash2, CreditCard } from 'lucide-react';
-import { Account } from '../types';
+import type { Account, Goal } from '../types';
 import { isLiabilityType } from '../utils/netWorth';
+import { failedSteps, saveProblemMessage } from '../utils/onboardingSave';
 
 const Onboarding: React.FC = () => {
     const navigate = useNavigate();
@@ -19,6 +20,7 @@ const Onboarding: React.FC = () => {
     const [accounts, setAccounts] = useState<Account[]>([]);
     const [newAccount, setNewAccount] = useState({ name: '', type: 'checking', balance: '', apr: '', limit: '' });
     const [selectedGoal, setSelectedGoal] = useState<string | null>(null);
+    const [goalId] = useState(() => crypto.randomUUID());
 
     // Handlers
     const handleAddAccount = () => {
@@ -49,9 +51,12 @@ const Onboarding: React.FC = () => {
     };
 
     const [isFinishing, setIsFinishing] = useState(false);
+    const [saveProblem, setSaveProblem] = useState('');
 
     const finalizeAndExit = async () => {
         setIsFinishing(true);
+        setSaveProblem('');
+        let failureMessage = 'We could not save your name.';
         try {
             // 1. Save Name to Firestore (not localStorage)
             if (user) {
@@ -67,6 +72,7 @@ const Onboarding: React.FC = () => {
                 // Sync name to Firebase Auth (for Sidebar cache)
                 await updateProfile(user, { displayName: name });
             }
+            failureMessage = 'We could not finish setup.';
 
             // 2. Save Accounts (Parallel & Awaited)
             //
@@ -89,8 +95,8 @@ const Onboarding: React.FC = () => {
                 [[], []]
             );
 
-            await Promise.all([
-                ...assets.map(acc => addAccount(acc)),
+            const results = await Promise.all([
+                ...assets.map(acc => addAccount(acc).then(ok => ({ label: acc.name, ok }))),
                 ...liabilities.map(card => addDebt({
                     id: card.id,
                     name: card.name,
@@ -110,13 +116,13 @@ const Onboarding: React.FC = () => {
                     dueDate: 15,
                     type: 'credit_card',
                     creditLimit: card.limit
-                }))
+                }).then(ok => ({ label: card.name, ok })))
             ]);
 
             // 3. Create Goal based on selection
             if (selectedGoal) {
                 const newGoalBase = {
-                    id: Date.now().toString(),
+                    id: goalId,
                     savedAmount: 0,
                     monthlyContribution: 0
                 };
@@ -127,22 +133,30 @@ const Onboarding: React.FC = () => {
                 const fiveYearsFromNow = new Date();
                 fiveYearsFromNow.setFullYear(fiveYearsFromNow.getFullYear() + 5);
 
+                let goal: Goal | undefined;
                 switch (selectedGoal) {
                     case 'debt':
-                        await addGoal({ ...newGoalBase, name: 'Debt Payoff', targetAmount: 5000, type: 'short-term', color: '#ef4444', icon: 'trending_down', deadline: formatLocalDateString(oneYearFromNow) });
+                        goal = { ...newGoalBase, name: 'Debt Payoff', targetAmount: 5000, type: 'short-term', color: '#ef4444', icon: 'trending_down', deadline: formatLocalDateString(oneYearFromNow) };
                         break;
                     case 'home':
-                        await addGoal({ ...newGoalBase, name: 'New Home Fund', targetAmount: 50000, type: 'long-term', color: '#3b82f6', icon: 'home', deadline: formatLocalDateString(fiveYearsFromNow) });
+                        goal = { ...newGoalBase, name: 'New Home Fund', targetAmount: 50000, type: 'long-term', color: '#3b82f6', icon: 'home', deadline: formatLocalDateString(fiveYearsFromNow) };
                         break;
                     case 'vacation':
-                        await addGoal({ ...newGoalBase, name: 'Dream Vacation', targetAmount: 5000, type: 'short-term', color: '#10b981', icon: 'flight', deadline: formatLocalDateString(oneYearFromNow) });
+                        goal = { ...newGoalBase, name: 'Dream Vacation', targetAmount: 5000, type: 'short-term', color: '#10b981', icon: 'flight', deadline: formatLocalDateString(oneYearFromNow) };
                         break;
                     case 'wealth':
-                        await addGoal({ ...newGoalBase, name: 'Investment Portfolio', targetAmount: 100000, type: 'long-term', color: '#f59e0b', icon: 'account_balance', deadline: formatLocalDateString(fiveYearsFromNow) });
+                        goal = { ...newGoalBase, name: 'Investment Portfolio', targetAmount: 100000, type: 'long-term', color: '#f59e0b', icon: 'account_balance', deadline: formatLocalDateString(fiveYearsFromNow) };
                         break;
                 }
+                if (goal) results.push({ label: goal.name, ok: await addGoal(goal) });
             }
 
+            const failed = failedSteps(results);
+            if (failed.length > 0) {
+                setSaveProblem(saveProblemMessage(failed, results.some(result => result.ok)));
+                setIsFinishing(false);
+                return;
+            }
 
             // 4. Mark onboarding as complete (context update)
             await completeOnboarding();
@@ -152,6 +166,7 @@ const Onboarding: React.FC = () => {
             void navigate('/dashboard');
         } catch (error) {
             console.error("Onboarding finalization failed", error);
+            setSaveProblem(`${failureMessage} Press Go to Dashboard to try again.`);
             setIsFinishing(false);
         }
     };
@@ -423,6 +438,12 @@ const Onboarding: React.FC = () => {
                         <p className="text-[var(--color-text-muted)] max-w-md mx-auto mb-10 text-lg">
                             We've customized your dashboard based on your goals. Let's make it happen.
                         </p>
+
+                        {saveProblem && (
+                            <p role="alert" className="mb-6 wrap-anywhere text-sm font-medium text-red-700 dark:text-red-300">
+                                {saveProblem}
+                            </p>
+                        )}
 
                         <button
                             onClick={finalizeAndExit}
