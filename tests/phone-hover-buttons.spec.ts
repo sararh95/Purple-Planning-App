@@ -1,8 +1,8 @@
-import { expect, test, type APIRequestContext, type Locator, type Page } from '@playwright/test';
+import { expect, test, type APIRequestContext, type Locator, type Page, type TestInfo } from '@playwright/test';
 import { firstOfThisMonth, signUp } from './helpers/bnpl';
 import { financeEmulator } from './helpers/finance-emulator';
 
-type Fixture = { page: Page; request: APIRequestContext };
+type Fixture = { page: Page; request: APIRequestContext; text?: { name?: string; description?: string } };
 type ActionRow = { row: Locator; actions: Record<string, Locator> };
 type Place = {
     name: string;
@@ -48,25 +48,27 @@ async function openWizard(fixture: Fixture, layout: typeof wizardLayouts[number]
 
 function wizardRow(page: Page, category: string, icon: string) {
     const row = group(page).filter({ has: page.getByRole('heading', { name: category, exact: true }) });
-    return { row, actions: { 'Delete allocation': button(row, icon) } };
+    const deleteAllocation = row.getByRole('button').filter({ has: page.getByText(icon, { exact: true }) });
+    return { row, actions: { 'Delete allocation': deleteAllocation } };
 }
 
-const places: Place[] = [
-    {
+const places = {
+    invoice: {
         name: 'Income invoice', id: 'income',
         async open(fixture) {
             const { page } = fixture;
             const data = await seedAccount(fixture, 'hover-income');
+            const invoiceDescription = fixture.text?.description ?? 'Design invoice';
             await data.set('incomeSources/gig', {
                 id: 'gig', name: 'Design work', type: 'gig', frequency: 'variable',
                 expectedMonthly: 100, receivedThisMonth: 0,
                 pendingInvoices: [{
-                    id: 'invoice', description: 'Design invoice', amount: 100,
+                    id: 'invoice', description: invoiceDescription, amount: 100,
                     dueDate: firstOfThisMonth(), status: 'pending',
                 }],
             });
             await page.goto('/#/income');
-            const description = page.getByText('Design invoice', { exact: true });
+            const description = page.getByText(invoiceDescription, { exact: true });
             await expect(description).toBeVisible();
             const row = group(page, 'group/inv').filter({ has: description });
             return { row, actions: {
@@ -75,7 +77,7 @@ const places: Place[] = [
             } };
         },
     },
-    {
+    debt: {
         name: 'Debt payment history', id: 'debt',
         async open(fixture) {
             const { page } = fixture;
@@ -98,21 +100,22 @@ const places: Place[] = [
             return { row, actions: { 'Edit payment': actions.nth(0), 'Delete payment': actions.nth(1) } };
         },
     },
-    {
+    snapshot: {
         name: 'Settings snapshot', id: 'snapshot',
         async open(fixture) {
             const { page } = fixture;
             const data = await seedAccount(fixture, 'hover-snapshot');
-            await data.set('snapshots/backup', { id: 'backup', name: 'Monthly backup', createdAt: new Date().toISOString() });
+            const snapshot = { name: 'Monthly backup', ...fixture.text };
+            await data.set('snapshots/backup', { id: 'backup', ...snapshot, createdAt: new Date().toISOString() });
             await page.goto('/#/settings');
-            const name = page.getByRole('heading', { name: 'Monthly backup', exact: true });
+            const name = page.getByRole('heading', { name: snapshot.name, exact: true });
             await expect(name).toBeVisible();
             const row = group(page).filter({ has: name });
             await expect(row.getByTitle('Restore this version', { exact: true })).toHaveCount(0);
             return { row, actions: { 'Delete snapshot': row.getByTitle('Delete snapshot', { exact: true }) } };
         },
     },
-    {
+    budget: {
         name: 'Budget dashboard row', id: 'budget',
         async open(fixture) {
             const { page } = fixture;
@@ -131,7 +134,7 @@ const places: Place[] = [
             } };
         },
     },
-    {
+    fund: {
         name: 'Planning sinking fund', id: 'fund',
         async open(fixture) {
             const { page } = fixture;
@@ -147,6 +150,10 @@ const places: Place[] = [
             return { row, actions: { 'Edit fund': button(row, 'Edit Weekend trip') } };
         },
     },
+} satisfies Record<string, Place>;
+
+const actionPlaces = [
+    ...Object.values(places),
     ...wizardLayouts.map((layout): Place => ({
         name: `Budget wizard ${layout.id} row`, id: `wizard-${layout.id}`,
         async open(fixture) {
@@ -188,6 +195,18 @@ async function checkHitTargets(actions: ActionRow['actions']) {
     }
 }
 
+async function checkLongRow({ row, actions }: ActionRow, testInfo: TestInfo, imageName: string) {
+    await row.scrollIntoViewIfNeeded();
+    await expect.poll(() => row.evaluate(element => {
+        const { left, right } = element.getBoundingClientRect();
+        const viewport = document.documentElement.clientWidth;
+        return Math.ceil(Math.max(0, -left, right - viewport, element.scrollWidth - element.clientWidth));
+    }), { message: 'Horizontal overflow of the row and its contents in pixels' }).toBe(0);
+    await checkOpacity(actions, 1, 'with long text on touch');
+    await checkHitTargets(actions);
+    await row.screenshot({ path: testInfo.outputPath(`${imageName}-touch-390.png`) });
+}
+
 async function tabTo(page: Page, action: Locator) {
     const focusableCount = await page.locator('a[href], button, input, select, textarea, [tabindex]').count();
     for (let step = 0; step <= focusableCount; step++) {
@@ -200,7 +219,7 @@ async function tabTo(page: Page, action: Locator) {
 test.describe('Touch without hover', () => {
     test.use(touch);
 
-    for (const place of places) {
+    for (const place of actionPlaces) {
         test(`${place.name} actions are visible without focus`, async ({ page, request }, testInfo) => {
             const { row, actions } = await place.open({ page, request });
             expect(await page.evaluate(() => matchMedia('(hover: none)').matches)).toBe(true);
@@ -214,7 +233,45 @@ test.describe('Touch without hover', () => {
         });
     }
 
+    test('Income invoice with an unbroken description fits both actions', async ({ page, request }, testInfo) => {
+        const description = 'WebsiteRedesignAndBrandIdentityProjectInvoice'.repeat(2);
+        const invoice = await places.invoice.open({ page, request, text: { description } });
+        await checkLongRow(invoice, testInfo, 'long-invoice');
+    });
+
+    test('Budget wizard standard row with an unbroken category fits Delete', async ({ page, request }, testInfo) => {
+        const layout = wizardLayouts[1];
+        const category = 'HouseholdMaintenanceAndEmergencySupplies'.repeat(2);
+        await openWizard({ page, request }, layout);
+        await addCategory(page, category);
+        await checkLongRow(wizardRow(page, category, layout.icon), testInfo, 'long-budget-wizard');
+    });
+
+    for (const [field, value] of [
+        ['name', 'HouseholdBudgetAndSavingsSnapshot'.repeat(3)],
+        ['description', 'MonthlyBackupBeforeUpdatingAllocations'.repeat(3)],
+    ] as const) {
+        test(`Snapshot with an unbroken ${field} fits Delete`, async ({ page, request }, testInfo) => {
+            const snapshot = await places.snapshot.open({ page, request, text: { [field]: value } });
+            await expect(snapshot.row.getByText(value, { exact: true })).toBeVisible();
+            await checkLongRow(snapshot, testInfo, `long-snapshot-${field}`);
+        });
+    }
+
+    test('Both debt payment actions have accessible names', async ({ page, request }) => {
+        const { actions } = await places.debt.open({ page, request });
+        await expect.soft(actions['Edit payment']).toHaveAccessibleName('Edit payment');
+        await expect(actions['Delete payment']).toHaveAccessibleName('Delete payment');
+    });
+
     for (const layout of wizardLayouts) {
+        test(`Budget wizard ${layout.id} names the allocation in the Delete button`, async ({ page, request }) => {
+            await openWizard({ page, request }, layout);
+            await addCategory(page, 'Fuel');
+            const { actions } = wizardRow(page, 'Fuel', layout.icon);
+            await expect(actions['Delete allocation']).toHaveAccessibleName('Delete Fuel');
+        });
+
         test(`Budget wizard ${layout.id} asks before deleting only the selected saved allocation`, async ({ page, request }) => {
             const data = await openWizard({ page, request }, layout);
             await addCategory(page, 'Fuel');
@@ -235,7 +292,11 @@ test.describe('Touch without hover', () => {
             expect(await data.list('budgets')).toEqual(before);
             await button(dialog, 'Cancel').tap();
             await expect(dialog).toBeHidden();
-            expect(await data.list('budgets')).toEqual(before);
+            const cancelledAt = Date.now();
+            await expect.poll(async () => {
+                expect(await data.list('budgets')).toEqual(before);
+                return Date.now() - cancelledAt >= 1000;
+            }, { intervals: [100], timeout: 2000 }).toBe(true);
             await deleteFuel.tap();
             await button(dialog, 'Delete Budget').tap();
             await expect(dialog).toBeHidden();
@@ -247,7 +308,7 @@ test.describe('Touch without hover', () => {
 test.describe('Desktop with a mouse', () => {
     test.use(mouse);
 
-    for (const place of places) {
+    for (const place of actionPlaces) {
         test(`${place.name} actions are hidden until row hover`, async ({ page, request }, testInfo) => {
             const { row, actions } = await place.open({ page, request });
             expect(await page.evaluate(() => matchMedia('(hover: hover)').matches)).toBe(true);
