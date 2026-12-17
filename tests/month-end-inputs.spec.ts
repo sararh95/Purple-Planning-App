@@ -342,3 +342,47 @@ test('MF-3 loading a legacy draft without an action keeps the current choice and
     await confirm(page).click();
     expect(await finalized(data)).toMatchObject({ selectedAction: 'rollover', surplus: 0, carryAmount: 0 });
 });
+
+test('MF-4 Save Draft refuses unreadable Adjust Reality and accepts corrected or cleared input', async ({ page, request }, info) => {
+    const data = await seed(page, request);
+    await openHealth(page);
+    await button(page, /Adjust Reality/).click();
+    await amountBox(page).fill('$25');
+    await button(page, /^check$/).click();
+    await button(page, /Save to Sinking Fund/).click();
+    await wizard(page).getByRole('combobox').selectOption('trip');
+
+    const saveDraft = button(page, /^Save Draft$/);
+    const reason = page.getByText('Go back to Financial Health and enter a valid amount or clear the adjustment.', { exact: true });
+    const saved = page.getByText('Draft saved! You can resume this later.', { exact: true });
+    await saveDraft.click();
+    await expect(reason.or(saved)).toBeVisible();
+    expect({
+        reason: await reason.isVisible(),
+        closure: await data.get(closurePath),
+        goalSavedAmount: (await data.get('goals/trip'))?.savedAmount,
+    }, 'Unreadable Adjust Reality shows a reason and leaves the draft and goal untouched').toEqual({
+        reason: true, closure: null, goalSavedAmount: 100,
+    });
+    await pictures(page, info, 'invalid-draft');
+
+    await button(page, /Edit Adjustment/).click();
+    await expect(amountBox(page)).toHaveValue('$25');
+    await amountBox(page).fill('25');
+    await button(page, /^check$/).click();
+    await saveDraft.click();
+    await expect.poll(() => data.get(closurePath)).toMatchObject({
+        status: 'draft', adjustedSurplus: 25, surplus: 25, selectedAction: 'sinking_fund', targetGoalId: 'trip',
+    });
+    await expect(wizard(page).getByRole('heading', { name: `Preparing ${previousName}` })).toBeVisible();
+
+    await button(page, /Edit Adjustment/).click();
+    await amountBox(page).fill('');
+    await button(page, /^check$/).click();
+    await saveDraft.click();
+    await expect.poll(() => data.get(closurePath)).toMatchObject({
+        status: 'draft', surplus: 300, selectedAction: 'sinking_fund', targetGoalId: 'trip',
+    });
+    expect(await data.get(closurePath)).not.toHaveProperty('adjustedSurplus');
+    expect(await data.get('goals/trip')).toMatchObject({ savedAmount: 100 });
+});
