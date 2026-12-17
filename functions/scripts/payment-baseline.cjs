@@ -3,7 +3,7 @@
  * Payment receipt baseline (BL-O134) — see functions/src/paymentBaseline.ts.
  *
  *   node functions/scripts/payment-baseline.cjs --project <id> (--user <uid> ... | --all-users)
- *        [--apply] [--quiet-minutes 15] [--report baseline-report.json] [--require-complete]
+ *        [--apply] [--quiet-minutes 15] [--report baseline-report.json] [--require-complete] [--database r0-YYYYMMDD]
  *
  * DRY RUN unless --apply. Dry run reads only and prints what it would create.
  * --apply refuses to run when any transaction was written in the last
@@ -17,6 +17,12 @@
  * Run `npm --prefix functions run build` first: this loads functions/lib.
  */
 const fs = require('node:fs');
+const VALUE_FLAGS = new Set(['--database', '--project', '--user', '--quiet-minutes', '--report']);
+
+function refuse(reason) {
+    console.error(`Baseline stopped: ${reason}`);
+    process.exitCode = 1;
+}
 
 function parse(argv) {
     const args = { users: [], apply: false, allUsers: false, quietMinutes: 15, report: null, project: null, requireComplete: false };
@@ -40,9 +46,22 @@ function parse(argv) {
 }
 
 async function main() {
+    const argv = process.argv.slice(2);
+    const databaseFlag = argv.indexOf('--database');
+    let database;
+    if (databaseFlag !== -1) {
+        database = argv[databaseFlag + 1];
+        const collision = argv.some((flag, index) => VALUE_FLAGS.has(flag) && (!argv[index + 1] || argv[index + 1].startsWith('-')));
+        if (argv.lastIndexOf('--database') !== databaseFlag || collision
+            || database?.length !== 11 || !/^r0-[0-9]{8}$/.test(database)) {
+            return refuse('the database name is not allowed');
+        }
+        if (argv.includes('--apply')) return refuse('a copy is never written');
+        argv.splice(databaseFlag, 2);
+    }
+    const args = parse(argv);
     const admin = require('firebase-admin');
     const { planPaymentBaseline, applyPaymentBaseline } = require('../lib/paymentBaseline');
-    const args = parse(process.argv.slice(2));
     const emulator = process.env.FIRESTORE_EMULATOR_HOST;
     if (emulator && !args.project.startsWith('demo-')) throw new Error('Emulator runs must use a demo- project');
     if (!emulator) {
@@ -50,8 +69,8 @@ async function main() {
         const keyProject = keyFile && JSON.parse(fs.readFileSync(keyFile, 'utf8')).project_id;
         if (keyProject !== args.project) throw new Error(`Credentials are for project ${keyProject}, not ${args.project}`);
     }
-    admin.initializeApp({ projectId: args.project });
-    const db = admin.firestore();
+    const app = admin.initializeApp({ projectId: args.project });
+    const db = database ? require('firebase-admin/firestore').getFirestore(app, database) : admin.firestore();
 
     const uids = args.allUsers ? (await db.collection('users').listDocuments()).map(d => d.id) : args.users;
     const reports = [];

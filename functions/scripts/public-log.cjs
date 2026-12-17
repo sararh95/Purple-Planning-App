@@ -30,6 +30,20 @@ const SHAPE_IDS = [
   'R3c-debt', 'R3c-account', 'R3c-plan', 'R3d',
 ];
 const SHAPE_ID = { raw: '(?:' + SHAPE_IDS.map(escapeRegex).join('|') + ')' };
+const COUNT = { raw: '([0-9]+)' };
+const SHAPES_LINE = templateLine(['Shapes: ', { raw: `(${SHAPE_ID.raw})` }, ': accounts ', COUNT, ', leftovers ', COUNT]);
+const TOTALS_LINE = templateLine([
+  'Totals: ', COUNT, ' user(s), ', COUNT, ' skipped, ', COUNT, ' transactions, ',
+  COUNT, ' already had receipts, ', COUNT, ' to create, ', COUNT, ' created, ',
+  COUNT, ' mismatches, ', COUNT, ' after cutover without receipts',
+]);
+const BASELINE_IDS = ['B-transactions', 'B-receipts', 'B-to-create', 'B-mismatches', 'B-after-cutover'];
+const COMPARE_NOTE = 'Compare: note: live data may have changed since the backup time';
+const COMPARE_REFUSALS = {
+  tool: 'Compare stopped: a tool failed (details withheld)',
+  database: 'Compare stopped: the database name is not allowed',
+  project: 'Compare stopped: --project is required',
+};
 
 const NOISE_PATTERNS = [
   /^\(node:[0-9]+\) MetadataLookupWarning: .*$/,
@@ -40,16 +54,14 @@ const NOISE_PATTERNS = [
 const STEPS = {
   baseline: {
     allowed: [
-      templateLine([
-        'Totals: ', N, ' user(s), ', N, ' skipped, ', N, ' transactions, ',
-        N, ' already had receipts, ', N, ' to create, ', N, ' created, ',
-        N, ' mismatches, ', N, ' after cutover without receipts',
-      ]),
+      TOTALS_LINE,
       exactLine('Baseline stopped: transactions were written inside the quiet window'),
       exactLine('Baseline stopped: data changed during apply'),
       exactLine('Baseline stopped: payment receipts are incomplete'),
       exactLine('Baseline stopped: transactions after the cutover have no receipt; stop and tell the owner'),
       exactLine('Baseline stopped: an unexpected error (details withheld)'),
+      exactLine('Baseline stopped: the database name is not allowed'),
+      exactLine('Baseline stopped: a copy is never written'),
     ],
   },
   export: {
@@ -59,12 +71,13 @@ const STEPS = {
   },
   shapes: {
     allowed: [
-      templateLine(['Shapes: ', SHAPE_ID, ': accounts ', N, ', leftovers ', N]),
+      SHAPES_LINE,
       exactLine('Shapes count stopped: an unexpected error (details withheld)'),
       exactLine('Shapes count stopped: --project is required'),
       exactLine('Shapes count stopped: the credentials are for another project'),
       exactLine('Shapes count stopped: the emulator needs a demo- project'),
       exactLine('Shapes count stopped: the Firestore and Auth emulator settings disagree'),
+      exactLine('Shapes count stopped: the database name is not allowed'),
     ],
   },
   orphans: {
@@ -91,6 +104,16 @@ const STEPS = {
       exactLine('Orphans stopped: no folder has a sign-in account'),
       exactLine('Orphans stopped: an Auth lookup failed'),
       exactLine('Orphans stopped: the bucket name is wrong'),
+    ],
+  },
+  rehearsal: {
+    failureLine: 'rehearsal: failed',
+    refusals: Object.values(COMPARE_REFUSALS),
+    allowed: [
+      templateLine(['Compare: ', { raw: `(?:${[...SHAPE_IDS, ...BASELINE_IDS].map(escapeRegex).join('|')})` }, ': ', { raw: '(?:same|differs)' }]),
+      exactLine(COMPARE_NOTE),
+      ...['PASS-data', 'PASS-data-without-creation-time-labels', 'PASS-money'].map(label => templateLine([label, ': ', { raw: '(?:yes|no)' }])),
+      ...Object.values(COMPARE_REFUSALS).map(exactLine),
     ],
   },
 };
@@ -153,6 +176,15 @@ function handleChildFinished(step, stepConfig, outPath, errPath, exitCode) {
   let withheldCount = 0;
   withheldCount += judgeCaptureFile(outPath, stepConfig.allowed, allowedLines);
   withheldCount += judgeCaptureFile(errPath, stepConfig.allowed, allowedLines);
+  if (stepConfig.failureLine) {
+    const refusals = allowedLines.filter(line => stepConfig.refusals.includes(line));
+    if (exitCode !== 0 || withheldCount > 0 || refusals.length > 0) {
+      for (const refusal of new Set(refusals)) writeLine(refusal);
+      writeLine(stepConfig.failureLine);
+      process.exitCode = 1;
+      return;
+    }
+  }
 
   for (let i = 0; i < allowedLines.length; i += 1) {
     writeLine(allowedLines[i]);
@@ -215,6 +247,7 @@ function main() {
   }
 
   const stepConfig = STEPS[step];
+  const failureLine = stepConfig.failureLine ?? `${step}: failed (exit 1)`;
   const command = cmdParts[0];
   const args = cmdParts.slice(1);
 
@@ -240,7 +273,7 @@ function main() {
     if (!reported) {
       reported = true;
       try {
-        writeLine(`${step}: failed (exit 1)`);
+        writeLine(failureLine);
       } catch {}
     }
     process.exitCode = 1;
@@ -251,7 +284,7 @@ function main() {
     if (!reported) {
       reported = true;
       try {
-        fs.writeSync(1, `${step}: failed (exit 1)\n`);
+        fs.writeSync(1, `${failureLine}\n`);
       } catch {}
     }
     process.exit(1);
@@ -301,4 +334,6 @@ function main() {
   }
 }
 
-main();
+module.exports = { SHAPE_IDS, SHAPES_LINE, TOTALS_LINE, BASELINE_IDS, COMPARE_NOTE, COMPARE_REFUSALS };
+
+if (require.main === module) main();

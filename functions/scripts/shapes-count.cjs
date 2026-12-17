@@ -40,6 +40,16 @@ async function readInput(db, auth) {
 }
 
 async function main(argv) {
+    const databaseFlag = argv.indexOf('--database');
+    let database;
+    if (databaseFlag !== -1) {
+        database = argv[databaseFlag + 1];
+        if (argv.lastIndexOf('--database') !== databaseFlag || argv[databaseFlag - 1] === '--project'
+            || database?.length !== 11 || !/^r0-[0-9]{8}$/.test(database)) {
+            return stop('the database name is not allowed');
+        }
+        argv.splice(databaseFlag, 2);
+    }
     const projectFlag = argv.indexOf('--project');
     const project = projectFlag < 0 ? undefined : argv[projectFlag + 1];
     if (!project || project.startsWith('-')) return stop('--project is required');
@@ -64,7 +74,8 @@ async function main(argv) {
     const app = initializeApp({ projectId: project });
     let lines;
     try {
-        const input = await readInput(getFirestore(app), getAuth(app));
+        const db = database ? getFirestore(app, database) : getFirestore(app);
+        const input = await readInput(db, getAuth(app));
         const shapes = formatShapes(countShapes(input));
         const candidates = formatCandidates(countRepairCandidates(input));
         lines = [...shapes, ...candidates];
