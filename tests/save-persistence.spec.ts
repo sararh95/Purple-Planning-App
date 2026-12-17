@@ -74,12 +74,18 @@ test('new case-variant budget saves update one physical document after reload', 
         await page.getByPlaceholder('e.g., Groceries, Rent, Entertainment').fill(category);
         await page.getByPlaceholder('0.00').fill(limit);
         await page.getByRole('dialog').getByRole('button', { name: 'Add Budget', exact: true }).click();
-        await expect(page.getByRole('dialog')).toHaveCount(0);
-        await expect.poll(async () => (await data.list('budgets'))[0]?.limit).toBe(Number(limit));
+        if (limit === '100') {
+            await expect(page.getByRole('dialog')).toHaveCount(0);
+            await expect.poll(async () => (await data.list('budgets'))[0]?.limit).toBe(Number(limit));
+        } else {
+            await expect(page.getByText('Food/Dining 10% already has a budget this month. Edit that row instead.', { exact: true })).toBeVisible();
+            await expect(page.getByRole('dialog')).toBeVisible();
+            await expect.poll(async () => (await data.list('budgets'))[0]?.limit).toBe(100);
+        }
     }
     const month = firstOfThisMonth().slice(0, 7);
     await page.reload();
     const rows = await data.list('budgets');
-    expect(rows.map(b => [b.id, b.limit])).toEqual([[`food%2Fdining 10%25_${month}`, 150]]);
+    expect(rows.map(b => [b.id, b.limit])).toEqual([[`food%2Fdining 10%25_${month}`, 100]]);
     await expect(page.getByTitle('Edit Budget', { exact: true })).toHaveCount(1);
 });

@@ -12,6 +12,7 @@ import { spendContribution, transactionMatchesBudget } from '../../../functions/
 import { isLegacyMonthCarry } from '../../utils/budgetLogic';
 import { cardPaymentBreakdown } from '../../utils/spendingTotals';
 import { budgetDocId } from '../../utils/budgetId';
+import { budgetCreateProblem } from '../../utils/budgetDuplicate';
 import { carryFor, closeChoiceProblem, missingMoneyAfterActionChange, parseMoneyInput } from '../../utils/monthEndRules';
 
 interface MonthEndWizardProps {
@@ -201,6 +202,12 @@ const MonthEndWizard: React.FC<MonthEndWizardProps> = ({ month, onClose }) => {
     const handleCreateBudget = async (txId: string) => {
         if (!newBudget.category || newBudget.limit <= 0) {
             toast.error('Please enter a name and limit');
+            return;
+        }
+
+        const problem = budgetCreateProblem(closingBudgets, budgets, newBudget.category, closureId);
+        if (problem) {
+            toast.error(problem.sentence);
             return;
         }
 
