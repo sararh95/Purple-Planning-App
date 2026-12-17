@@ -21,6 +21,7 @@ interface MonthEndWizardProps {
 
 type WizardStep = 'reconciliation' | 'income-audit' | 'credit-card-review' | 'financial-health' | 'budget-prep' | 'summary';
 type VarianceAction = MonthlyClosure['selectedAction'] | null;
+const INVALID_ADJUSTMENT_MESSAGE = 'Go back to Financial Health and enter a valid amount or clear the adjustment.';
 
 const MonthEndWizard: React.FC<MonthEndWizardProps> = ({ month, onClose }) => {
     const navigate = useNavigate();
@@ -232,6 +233,10 @@ const MonthEndWizard: React.FC<MonthEndWizardProps> = ({ month, onClose }) => {
     };
 
     const handleSaveDraft = async () => {
+        if (hasInvalidAdjustment) {
+            toast.error(INVALID_ADJUSTMENT_MESSAGE);
+            return;
+        }
         if (isSaving) return;
         setIsSaving(true);
         const closureId = `${month.getFullYear()}-${String(month.getMonth() + 1).padStart(2, '0')}`;
@@ -341,7 +346,7 @@ const MonthEndWizard: React.FC<MonthEndWizardProps> = ({ month, onClose }) => {
     const handleCloseMonth = async () => {
         if (isSaving) return;
         if (hasInvalidAdjustment) {
-            setCloseProblem('Go back to Financial Health and enter a valid amount or clear the adjustment.');
+            setCloseProblem(INVALID_ADJUSTMENT_MESSAGE);
             return;
         }
         const carry = carryFor({ variance, adjusted: adjustedVariance, action: selectedVarianceAction, missingMoney: isPhantomSurplus });
