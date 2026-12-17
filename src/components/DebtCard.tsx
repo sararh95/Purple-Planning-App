@@ -437,7 +437,7 @@ const DebtCard: React.FC<DebtCardProps> = ({
                                             <div className="font-bold text-[var(--color-text-main)]">${tx.amount.toLocaleString()}</div>
                                         </div>
 
-                                        <div className="flex items-center gap-1 opacity-0 group-hover/tx:opacity-100 transition-opacity">
+                                        <div className="flex items-center gap-1 opacity-0 group-hover/tx:opacity-100 group-focus-within/tx:opacity-100 [@media(hover:none)]:opacity-100 transition-opacity">
                                             {onEditTransaction && (
                                                 <button
                                                     onClick={() => onEditTransaction(tx)}

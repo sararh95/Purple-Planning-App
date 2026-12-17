@@ -780,7 +780,7 @@ const IncomeScreen: React.FC = () => {
                                                                                         <div className="flex items-center gap-1">
                                                                                             <button
                                                                                                 onClick={() => setInvoicePayment({ sourceId: source.id, invoiceId: inv.id })}
-                                                                                                className="px-2 py-1 bg-emerald-500/10 text-emerald-500 hover:bg-emerald-500 hover:text-white rounded text-[10px] font-bold transition-all opacity-0 group-hover/inv:opacity-100 uppercase tracking-wide"
+                                                                                                className="px-2 py-1 bg-emerald-500/10 text-emerald-500 hover:bg-emerald-500 hover:text-white rounded text-[10px] font-bold transition-all opacity-0 group-hover/inv:opacity-100 group-focus-within/inv:opacity-100 [@media(hover:none)]:opacity-100 uppercase tracking-wide"
                                                                                             >
                                                                                                 Mark Paid
                                                                                             </button>
@@ -788,7 +788,7 @@ const IncomeScreen: React.FC = () => {
                                                                                                 onClick={() => {
                                                                                                     if (window.confirm('Delete this invoice?')) deleteInvoice(source.id, inv.id);
                                                                                                 }}
-                                                                                                className="p-1 text-[var(--color-text-muted)] hover:text-red-500 hover:bg-red-500/10 rounded transition-all opacity-0 group-hover/inv:opacity-100"
+                                                                                                className="p-1 text-[var(--color-text-muted)] hover:text-red-500 hover:bg-red-500/10 rounded transition-all opacity-0 group-hover/inv:opacity-100 group-focus-within/inv:opacity-100 [@media(hover:none)]:opacity-100"
                                                                                                 title="Delete Invoice"
                                                                                             >
                                                                                                 <Trash2 size={14} />
