@@ -132,6 +132,7 @@ function assertPrivate(result) {
 }
 
 async function fingerprint(db, auth, bucket) {
+    const { DocumentReference, Timestamp } = require('firebase-admin/firestore');
     const documents = [];
     async function visit(collection) {
         for (const ref of await collection.listDocuments()) {
@@ -153,17 +154,29 @@ async function fingerprint(db, auth, bucket) {
     users.sort((a, b) => a.uid.localeCompare(b.uid));
     const [objects] = await bucket.getFiles();
     const files = objects.map(file => [file.name, file.metadata]).sort(([a], [b]) => a.localeCompare(b));
-    const stable = JSON.stringify({ documents, users, files }, (_key, value) =>
-        value && typeof value === 'object' && !Array.isArray(value)
+    const stable = JSON.stringify({ documents, users, files }, (_key, value) => {
+        if (value instanceof DocumentReference) {
+            return { documentReference: [value.firestore.projectId, value.firestore.databaseId, value.path] };
+        }
+        if (value instanceof Timestamp) return { timestamp: [value.seconds, value.nanoseconds] };
+        return value && typeof value === 'object' && !Array.isArray(value)
             ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b)))
-            : value);
+            : value;
+    });
     return createHash('sha256').update(stable).digest('hex');
 }
 
 async function seed(db, auth, bucket) {
+    const { Timestamp } = require('firebase-admin/firestore');
     await auth.createUser({ uid: live });
     const batch = db.batch();
-    for (const [ref, data] of seedDocs) batch.set(db.doc(ref), data);
+    const legacyFields = {
+        legacyOwnerRef: db.doc(`users/${live}`),
+        legacyImportedAt: Timestamp.fromMillis(Date.UTC(2022, 0, 1)),
+    };
+    for (const [ref, data] of seedDocs) {
+        batch.set(db.doc(ref), ref === deep ? { ...data, ...legacyFields } : data);
+    }
     const writes = await batch.commit();
     await bucket.file(upload).save('fixture upload', { resumable: false });
     const stamps = writes.map(write => write.writeTime.toMillis());
