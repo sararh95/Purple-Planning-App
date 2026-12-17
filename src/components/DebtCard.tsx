@@ -440,6 +440,7 @@ const DebtCard: React.FC<DebtCardProps> = ({
                                         <div className="flex items-center gap-1 opacity-0 group-hover/tx:opacity-100 group-focus-within/tx:opacity-100 [@media(hover:none)]:opacity-100 transition-opacity">
                                             {onEditTransaction && (
                                                 <button
+                                                    aria-label="Edit payment"
                                                     onClick={() => onEditTransaction(tx)}
                                                     className="p-1 rounded text-[var(--color-text-muted)] hover:text-primary hover:bg-primary/10"
                                                 >
@@ -448,6 +449,7 @@ const DebtCard: React.FC<DebtCardProps> = ({
                                             )}
                                             {onDeleteTransaction && (
                                                 <button
+                                                    aria-label="Delete payment"
                                                     onClick={() => {
                                                         if (confirm('Delete this payment history?')) onDeleteTransaction(tx.id);
                                                     }}

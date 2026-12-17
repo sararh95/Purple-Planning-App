@@ -765,16 +765,16 @@ const IncomeScreen: React.FC = () => {
                                                                         const isPaid = inv.status === 'paid';
                                                                         return (
                                                                             <div key={inv.id} className={`flex items-center justify-between group/inv p-2 rounded-lg transition-colors border border-transparent ${isPaid ? 'opacity-50' : 'hover:bg-[var(--color-background-light)] hover:border-[var(--color-surface-border)]'} `}>
-                                                                                <div className="flex items-center gap-3">
-                                                                                    <div className={`size-1 w-1 h-8 rounded-full ${isPaid ? 'bg-emerald-500' : 'bg-primary'} `}></div>
-                                                                                    <div>
+                                                                                <div className="flex min-w-0 items-center gap-3">
+                                                                                    <div className={`size-1 w-1 h-8 shrink-0 rounded-full ${isPaid ? 'bg-emerald-500' : 'bg-primary'} `}></div>
+                                                                                    <div className="min-w-0 [overflow-wrap:anywhere]">
                                                                                         <div className={`text-xs font-bold text-[var(--color-text-main)] ${isPaid ? 'line-through text-[var(--color-text-muted)]' : ''} `}>{inv.description}</div>
                                                                                         <div className="text-[10px] text-[var(--color-text-muted)]">
                                                                                             {isPaid ? 'Paid' : `Due: ${formatDateForDisplay(inv.dueDate)} `}
                                                                                         </div>
                                                                                     </div>
                                                                                 </div>
-                                                                                <div className="flex items-center gap-3">
+                                                                                <div className="flex shrink-0 items-center gap-3">
                                                                                     <span className={`text-sm font-bold ${isPaid ? 'text-emerald-500' : 'text-[var(--color-text-main)]'} `}>${inv.amount.toLocaleString()}</span>
                                                                                     {!isPaid ? (
                                                                                         <div className="flex items-center gap-1">

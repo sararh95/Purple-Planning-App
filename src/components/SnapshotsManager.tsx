@@ -167,12 +167,12 @@ const SnapshotsManager: React.FC = () => {
                     </div>
                 ) : (
                     snapshots.map(snap => (
-                        <div key={snap.id} className="group flex items-center justify-between p-4 bg-[var(--color-background-surface)] border border-[var(--color-surface-border)] rounded-2xl hover:border-purple-500/50 transition-colors shadow-sm">
-                            <div className="flex items-start gap-4">
+                        <div key={snap.id} className="group flex min-w-0 items-center justify-between p-4 bg-[var(--color-background-surface)] border border-[var(--color-surface-border)] rounded-2xl hover:border-purple-500/50 transition-colors shadow-sm">
+                            <div className="flex min-w-0 items-start gap-4">
                                 <div className="p-3 rounded-xl bg-[var(--color-background-light)] text-purple-500">
                                     <Save size={20} />
                                 </div>
-                                <div>
+                                <div className="min-w-0 [overflow-wrap:anywhere]">
                                     <h4 className="font-bold text-[var(--color-text-main)]">{snap.name}</h4>
                                     {snap.description && <p className="text-xs text-[var(--color-text-muted)] mt-0.5">{snap.description}</p>}
                                     <div className="flex items-center gap-2 mt-2">
@@ -190,7 +190,7 @@ const SnapshotsManager: React.FC = () => {
                                 </div>
                             </div>
 
-                            <div className="flex items-center gap-2 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100 transition-opacity">
+                            <div className="flex shrink-0 items-center gap-2 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100 transition-opacity">
                                 {/* BL-O48: restore is switched off — see src/config/features.ts.
                                     The button is removed rather than disabled, because a greyed
                                     button invites a click and this one could corrupt data. */}

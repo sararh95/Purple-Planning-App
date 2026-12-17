@@ -1020,6 +1020,7 @@ const BudgetScreen: React.FC = () => {
                                             <span className={`material-symbols-outlined ${color}`}>mail</span>
                                         </div>
                                         <button
+                                            aria-label={`Delete ${item.category}`}
                                             onClick={() => handleRequestDelete(item.id || item.category, false, item.category)}
                                             className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100 transition-opacity p-1 hover:bg-red-500/10 rounded-lg"
                                         >
@@ -1051,7 +1052,7 @@ const BudgetScreen: React.FC = () => {
                                         category
                                     </span>
                                 </div>
-                                <div className="flex-1">
+                                <div className="min-w-0 flex-1 [overflow-wrap:anywhere]">
                                     <h4 className="font-bold text-[var(--color-text-main)] text-sm">{item.category}</h4>
                                 </div>
                                 <div className="relative w-32">
@@ -1067,6 +1068,7 @@ const BudgetScreen: React.FC = () => {
                                     />
                                 </div>
                                 <button
+                                    aria-label={`Delete ${item.category}`}
                                     onClick={() => handleRequestDelete(item.id || item.category, false, item.category)}
                                     className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100 transition-opacity p-2 hover:bg-red-500/10 rounded-lg"
                                 >
