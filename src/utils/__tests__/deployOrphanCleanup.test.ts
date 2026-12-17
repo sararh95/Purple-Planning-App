@@ -1,8 +1,10 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { expect, it } from 'vitest';
 
 const read = (file: string) => readFileSync(new URL(`../../../${file}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 const workflow = read('.github/workflows/deploy.yml');
+const cli = 'functions/scripts/orphan-cleanup.cjs';
 const mode = "inputs.mode == 'orphans-dry-run'";
 const setupName = 'Install and build functions for orphan dry run';
 const runName = 'Report orphan cleanup candidates';
@@ -45,10 +47,36 @@ it('excludes orphan dry run from confirmation, export, baseline and every deploy
     }
 });
 
+const sdkMutation = /\b(?:delete|deleteFiles|deleteUser|deleteUsers|wipe|recursiveDelete|set|update|create|add|commit|batch|bulkWriter|runTransaction|save|setMetadata|makePublic)(?:['"]\s*\])?\s*(?:\?\.\s*)?\(/;
+
+function assertReadOnly(source: string, file: string) {
+    const localCollections = new Map(Array.from(
+        source.matchAll(/\bconst\s+(\w+)\s*=\s*new\s+(Map|Set)\b/g),
+        ([, name, kind]) => [name, kind === 'Map' ? ['set', 'delete'] : ['add', 'delete']] as const,
+    ));
+    const calls = source
+        .replace(/\bObject\s*\.\s*create\s*(?=\()/g, '')
+        .replace(/\bcreateHash\s*\([^()]*\)\s*\.\s*update\s*(?=\()/g, '')
+        .replace(/\b(\w+)\s*\.\s*(set|add|delete)\s*(?=\()/g, (call, receiver, method) =>
+            localCollections.get(receiver)?.includes(method) ? '' : call);
+    expect(calls, file).not.toMatch(sdkMutation);
+}
+
 it('keeps both orphan cleanup modules free of mutation calls', () => {
-    const cli = 'functions/scripts/orphan-cleanup.cjs';
     expect(existsSync(new URL(`../../../${cli}`, import.meta.url)), 'the orphan dry-run CLI exists').toBe(true);
     for (const file of [cli, 'functions/src/orphanCleanup.ts']) {
-        expect(read(file), file).not.toMatch(/\b(?:delete|deleteFiles|wipe|recursiveDelete)\s*\(/);
+        assertReadOnly(read(file), file);
+    }
+});
+
+it('rejects a Firestore write in a temporary copy of the orphan CLI', () => {
+    const directory = mkdtempSync(new URL('./.orphan-mutation-', import.meta.url));
+    const file = join(directory, 'orphan-cleanup.cjs');
+    try {
+        writeFileSync(file, `${read(cli)}\nref.set({});\n`);
+        expect(() => assertReadOnly(readFileSync(file, 'utf8'), file)).toThrow();
+    } finally {
+        unlinkSync(file);
+        rmdirSync(directory);
     }
 });

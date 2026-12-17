@@ -251,15 +251,17 @@ test('orphan dry run against isolated Firestore, Auth and Storage emulators', as
         const [objects] = await bucket.getFiles();
         for (const file of objects) await file.delete();
         const { expected, lastSeedMillis } = await seed(db, auth, bucket);
+        const seededFingerprint = await fingerprint(db, auth, bucket);
 
         await t.test('prints exact counts for three leftovers including a rootless deep legacy document', () => {
             assert.deepEqual(successLines(run()), expected);
         });
 
         await t.test('leaves every Firestore document, Auth user and Storage object unchanged', async () => {
-            const before = await fingerprint(db, auth, bucket);
-            assert.deepEqual(successLines(run()), expected);
-            assert.equal(await fingerprint(db, auth, bucket), before);
+            assert.equal(await fingerprint(db, auth, bucket), seededFingerprint, 'the first CLI run changed seeded emulator data');
+            const result = run();
+            assert.equal(await fingerprint(db, auth, bucket), seededFingerprint, 'the read-only CLI run changed seeded emulator data');
+            assert.deepEqual(successLines(result), expected);
         });
 
         await t.test('counts links in both directions including a leftover plan with a live userId', () => {
@@ -293,9 +295,14 @@ test('orphan dry run against isolated Firestore, Auth and Storage emulators', as
             const fixtureNow = lastSeedMillis + 1 + 30 * 86400000;
             const factsModule = require.resolve('../lib/orphanCleanup');
             const read = () => withPreload(`
+                const assert = require('node:assert/strict');
                 const facts = require(${JSON.stringify(factsModule)});
                 const calculate = facts.orphanFacts;
-                facts.orphanFacts = input => calculate({ ...input, nowMillis: ${fixtureNow} });
+                facts.orphanFacts = input => {
+                    assert.ok(Number.isFinite(input.nowMillis) && Math.abs(input.nowMillis - Date.now()) <= 60000,
+                        'the CLI must supply a current timestamp before using the fixture clock');
+                    return calculate({ ...input, nowMillis: ${fixtureNow} });
+                };
             `, preload => successLines(run(args, { preload })));
             const before = read();
             assert.match(before[1], /written in the last 30 days 0$/);
