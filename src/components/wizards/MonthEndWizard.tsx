@@ -27,7 +27,7 @@ const MonthEndWizard: React.FC<MonthEndWizardProps> = ({ month, onClose }) => {
     const navigate = useNavigate();
     const {
         transactions, budgets, incomeSources, updateTransaction,
-        updateInvoice, payInvoice, addTransaction, saveData, correctDebtBalance, user,
+        updateInvoice, payInvoice, addTransaction, addBudget, correctDebtBalance, user,
         goals, debts, accounts, subscriptions, updateDebt, finalizeMonth, reopenMonth, saveMonthDraft, prepareMonthlyBudgets,
         monthlyClosures, isMonthLocked
     } = useFinance();
@@ -204,18 +204,17 @@ const MonthEndWizard: React.FC<MonthEndWizardProps> = ({ month, onClose }) => {
             return;
         }
 
-        const budgetId = crypto.randomUUID();
-        const created = await saveData('budgets', {
-            id: budgetId,
+        const created = await addBudget({
+            id: budgetDocId(newBudget.category, closureId),
+            month: closureId,
             category: newBudget.category,
             limit: newBudget.limit,
             spent: 0,
-            type: newBudget.type, // Use selected type
-            theme: 'bg-indigo-500'
+            type: newBudget.type,
         });
         // Re-categorising first would point the transaction at a category with
         // no budget behind it. Leave the form open and filled in so the user can
-        // retry — saveData has already said why it failed.
+        // retry — addBudget has already said why it failed.
         if (!created) return;
 
         await updateTransaction(txId, { category: newBudget.category });

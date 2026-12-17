@@ -12,6 +12,7 @@ Status: ✅ fixed · 🔓 open · 👀 watch
 
 | ID | Bug | Root cause | Guard against regression |
 |----|-----|-----------|--------------------------|
+| BL-058 ✅ | Month End could overwrite a shared budget or create one during finalized review. | The wizard wrote a budget without the closing month and bypassed the closed-month check. | Create New Budget passes the closing month and its budget ID through `addBudget`. Browser cases check legacy and other-month rows, the Financial Health limit, and refusal during finalized review. |
 | BL-057 ✅ | Save Draft could record the calculated surplus for a goal after the user entered unreadable Adjust Reality text. | Save Draft used the fallback surplus without checking whether the adjustment text was invalid. | Save Draft shows the same correction message as Confirm before writing. The browser case reads back the draft and goal after unreadable, corrected and cleared input. |
 | BL-056 ✅ | Loading a legacy closure without a saved action cleared the person's current action and missing-money choice. | The load passed a missing action as null to the action-change handler. | Only a saved action goes through the action-change handler. The browser case loads a legacy draft with no action and verifies the saved rollover still carries zero. |
 | BL-055 ✅ | The Adjust Reality keypad could omit the minus key on iPhone. | The text input requested the decimal keypad even though negative adjustments are valid. | Adjust Reality uses the default keyboard. The browser case checks the missing input mode override and the Custom limit's decimal input mode. |
@@ -341,7 +342,7 @@ done, it does not belong there.
 | BL-O255 🔓 | Month close does not reread spending before it saves the carry (hunt NEW-4) | The close transaction trusts the totals computed on screen. | Needs a server command or a per-month marker. |
 | BL-O256 🔓 | Emergency Dip: the preview ignores the month's leftover, and a Month End close forgives the dip (hunt NEW-5) | Same family as BL-O219. | |
 | BL-O257 🔓 | A budget write queued while a month was open can land after another device closes it (hunt NEW-17) | Server month checks cover transactions only. | The saved carry does not change; the closed month's shown limits do. |
-| BL-O258 🔓 | Month End 'Create New Budget' can overwrite a shared no-month budget with the same name (hunt BU-9) | The wizard writes no month and the id resolver maps it to the shared row. | |
+| BL-O258 ✅ | Month End 'Create New Budget' can overwrite a shared no-month budget with the same name (hunt BU-9) | The wizard wrote no month and the ID resolver mapped it to the shared row. Fixed in BL-058. | The wizard saves against the closing month. Handling an existing budget with the same name in that month is decision D3. |
 | BL-O259 🔓 | Budget prep counts refunds as spending and compares category names letter for letter (hunt BU-13) | It keeps its own spending sum. | Refund part: BL-O220. |
 | BL-O260 🔓 | Budget prep drops an edit made after Back (hunt BU-4) | Prep copies once by design. | |
 | BL-O261 🔓 | Budget prep drops a no-month category when closing a past month (hunt BU-10) | Analysis and preparation pick budgets by different rules. | |
