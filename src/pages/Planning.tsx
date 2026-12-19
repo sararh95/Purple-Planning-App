@@ -10,10 +10,12 @@ import MonthEndWizard from '../components/wizards/MonthEndWizard';
 import SinkingFundsList from '../components/SinkingFundsList';
 import LoanAllocator from '../components/planning/LoanAllocator';
 import { formatBudgetCurrency } from '../utils/currency';
+import { isClosedMonth } from '../services/monthClosure';
+import { monthCloseProblem } from '../utils/monthClosable';
 
 
 const PlanningScreen: React.FC = () => {
-    const { transactions, goals, budgets, accounts, debts, debtStrategy, isMonthLocked, monthlyClosures } = useFinance();
+    const { transactions, goals, budgets, accounts, debts, debtStrategy, monthlyClosures } = useFinance();
     const [selectedDate, setSelectedDate] = React.useState(new Date());
     const [showDatePicker, setShowDatePicker] = React.useState(false);
     const [showCloseWizard, setShowCloseWizard] = React.useState(false);
@@ -73,10 +75,11 @@ const PlanningScreen: React.FC = () => {
     }, [goals]);
 
     // Month End Logic
-    const closureStatus = useMemo(() => {
-        const id = `${selectedDate.getFullYear()}-${String(selectedDate.getMonth() + 1).padStart(2, '0')}`;
-        return monthlyClosures.find(c => c.id === id)?.status;
-    }, [monthlyClosures, selectedDate]);
+    const selectedMonthId = monthKeyOf(selectedDate);
+    const closure = monthlyClosures.find(c => c.id === selectedMonthId);
+    const isClosed = isClosedMonth(closure);
+    const isDraft = closure?.status === 'draft';
+    const closeDateProblem = isClosed ? '' : monthCloseProblem(selectedMonthId, monthKeyOf(new Date()));
 
     const isPreCloseWindow = useMemo(() => {
         const today = new Date();
@@ -131,8 +134,8 @@ const PlanningScreen: React.FC = () => {
                 <div className="max-w-[1400px] mx-auto w-full flex flex-col gap-6">
 
                     {/* Top Controls Row (Mobile friendly adjustments) */}
-                    <div className="flex justify-end gap-3 mb-2">
-                        {isMonthLocked(selectedDate) && (
+                    <div className="flex flex-wrap justify-end gap-x-3 gap-y-2 mb-2">
+                        {isClosed && (
                             <div className="px-3 py-1 bg-red-500/10 border border-red-500/20 text-red-500 rounded-lg text-xs font-bold flex items-center gap-1.5 animate-in fade-in zoom-in duration-300">
                                 <span className="material-symbols-outlined text-[14px]">lock</span>
                                 <span className="hidden sm:inline">Locked</span>
@@ -182,9 +185,9 @@ const PlanningScreen: React.FC = () => {
                         </button>
                         <button
                             onClick={() => setShowCloseWizard(true)}
-                            className={`px-3 py-1 border rounded-lg text-xs font-bold flex items-center gap-2 transition-colors ml-2 ${closureStatus === 'finalized'
+                            className={`px-3 py-1 border rounded-lg text-xs font-bold flex items-center gap-2 transition-colors ml-2 ${isClosed
                                 ? 'bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-500 border-emerald-500/30'
-                                : closureStatus === 'draft'
+                                : isDraft
                                     ? 'bg-blue-500/10 hover:bg-blue-500/20 text-blue-500 border-blue-500/30'
                                     : isPreCloseWindow
                                         ? 'bg-purple-500/10 hover:bg-purple-500/20 text-purple-500 border-purple-500/30'
@@ -192,10 +195,17 @@ const PlanningScreen: React.FC = () => {
                                 }`}
                         >
                             <span className="material-symbols-outlined text-[16px]">
-                                {closureStatus === 'finalized' ? 'policy' : closureStatus === 'draft' ? 'play_circle' : isPreCloseWindow ? 'hourglass_top' : 'lock_clock'}
+                                {isClosed ? 'policy' : isDraft ? 'play_circle' : isPreCloseWindow ? 'hourglass_top' : 'lock_clock'}
                             </span>
-                            {closureStatus === 'finalized' ? 'Review Closed Month' : closureStatus === 'draft' ? 'Resume Month End' : isPreCloseWindow ? 'Prepare Month End' : 'Close Month'}
+                            {isClosed ? 'Review Closed Month' : isDraft ? 'Resume Month End' : isPreCloseWindow ? 'Prepare Month End' : 'Close Month'}
                         </button>
+                        {closeDateProblem && (
+                            <div className="basis-full">
+                                <p role="status" className="ml-auto max-w-64 text-right text-xs text-[var(--color-text-muted)] sm:max-w-none">
+                                    {closeDateProblem}
+                                </p>
+                            </div>
+                        )}
                     </div>
 
                     {showCloseWizard && (

@@ -6,12 +6,14 @@ import { financeEmulator } from './helpers/finance-emulator';
 // Prepared for the coordinator; do not run in the fixer job.
 const pad = (n: number) => String(n).padStart(2, '0');
 const now = new Date();
-const month = `${now.getFullYear()}-${pad(now.getMonth() + 1)}`;
+const previous = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+const month = `${previous.getFullYear()}-${pad(previous.getMonth() + 1)}`;
 const row = (id: string, amount: number, category: string, type = 'expense') =>
     ({ id, description: id, amount, category, type, date: `${month}-02`, isRecurring: false });
 
 async function toHealth(page: Page) {
     await page.goto('/#/planning');
+    await page.getByRole('button', { name: 'Previous Month' }).click();
     await page.getByRole('button', { name: /Close Month|Prepare Month End|Resume Month End/ }).click({ timeout: 20000 });
     for (const name of ['Next: Income Audit', 'Next: Check Cards', 'Next: Financial Health']) {
         await page.getByRole('button', { name, exact: false }).click();
