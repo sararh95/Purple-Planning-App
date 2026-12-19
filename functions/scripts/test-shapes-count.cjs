@@ -267,6 +267,11 @@ test('shapes count against isolated Firestore and Auth emulators', async t => {
             assertResult(run(allUsers, { env: { FIREBASE_AUTH_EMULATOR_HOST: undefined } }),
                 'Shapes count stopped: the Firestore and Auth emulator settings disagree\n', 1);
         });
+
+        await t.test('refuses an explicit default database through the public log', () => {
+            assertResult(run([...allUsers, '--database', '(default)'], { wrapped: true }),
+                'Shapes count stopped: the database name is not allowed\nshapes: failed (exit 1)\n', 1);
+        });
     } finally {
         try {
             if (triggersDisabled) await emulatorRequest(`${hub}/functions/enableBackgroundTriggers`, 'PUT', 'Enable emulator triggers');

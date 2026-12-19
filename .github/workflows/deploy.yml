@@ -31,10 +31,11 @@ on:
           baseline-apply = back up, then create payment receipts (BL-O134).
           shapes-count = count saved data shapes and repair candidates, change nothing.
           orphans-dry-run = report orphan cleanup candidates, change nothing.
+          rehearsal-compare = compare a restored database with live, change nothing.
           deploy = back up, then deploy.
         type: choice
         default: check
-        options: [check, export, baseline-dry-run, baseline-apply, shapes-count, orphans-dry-run, deploy]
+        options: [check, export, baseline-dry-run, baseline-apply, shapes-count, orphans-dry-run, rehearsal-compare, deploy]
       targets:
         description: "What to deploy (ignored when mode=check)."
         type: choice
@@ -46,6 +47,10 @@ on:
           - rules-and-indexes-only
       confirm:
         description: "mode=deploy: type exactly deploy. mode=baseline-apply: type exactly baseline."
+        type: string
+        default: ""
+      database:
+        description: "mode=rehearsal-compare: required restored database name (r0-YYYYMMDD)."
         type: string
         default: ""
 
@@ -85,6 +90,14 @@ jobs:
             exit 1
           fi
 
+      - name: Refuse a bad database name
+        if: inputs.mode == 'rehearsal-compare'
+        run: |
+          if ! jq -er '.inputs.database | select(type == "string" and length == 11 and test("^r0-[0-9]{8}$"))' "$GITHUB_EVENT_PATH" >/dev/null 2>&1; then
+            echo "The database name is not allowed"
+            exit 1
+          fi
+
       - name: Refuse an unconfirmed write
         if: inputs.mode == 'deploy' || inputs.mode == 'baseline-apply'
         env:
@@ -101,7 +114,7 @@ jobs:
           fi
 
       - name: Require successful main CI
-        if: inputs.mode == 'deploy' || inputs.mode == 'baseline-apply' || inputs.mode == 'export' || inputs.mode == 'shapes-count' || inputs.mode == 'orphans-dry-run'
+        if: inputs.mode == 'deploy' || inputs.mode == 'baseline-apply' || inputs.mode == 'export' || inputs.mode == 'shapes-count' || inputs.mode == 'orphans-dry-run' || inputs.mode == 'rehearsal-compare'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -166,10 +179,13 @@ jobs:
           echo "GOOGLE_APPLICATION_CREDENTIALS=$RUNNER_TEMP/sa.json" >> "$GITHUB_ENV"
 
       - run: npm install -g firebase-tools@15
+        if: inputs.mode != 'rehearsal-compare'
 
       - uses: google-github-actions/setup-gcloud@e427ad8a34f8676edf47cf7d7925499adf3eb74f # v2
+        if: inputs.mode != 'rehearsal-compare'
 
       - name: Sign gcloud in with the same key
+        if: inputs.mode != 'rehearsal-compare'
         run: |
           if ! gcloud auth activate-service-account --key-file="$RUNNER_TEMP/sa.json" --quiet >/dev/null 2>&1; then
             echo "Could not authenticate gcloud"
@@ -195,6 +211,21 @@ jobs:
       - name: Report orphan cleanup candidates
         if: inputs.mode == 'orphans-dry-run'
         run: node functions/scripts/public-log.cjs --step orphans -- node functions/scripts/orphan-cleanup.cjs --project purple-planning --bucket purple-planning.firebasestorage.app
+
+      - name: Install and build functions for rehearsal compare
+        if: inputs.mode == 'rehearsal-compare'
+        run: |
+          npm ci --prefix functions
+          npm --prefix functions run build
+
+      - name: Compare the rehearsal with live
+        if: inputs.mode == 'rehearsal-compare'
+        run: |
+          if ! db=$(jq -er '.inputs.database | select(type == "string" and length == 11 and test("^r0-[0-9]{8}$"))' "$GITHUB_EVENT_PATH" 2>/dev/null); then
+            echo "The database name is not allowed"
+            exit 1
+          fi
+          node functions/scripts/public-log.cjs --step rehearsal -- node functions/scripts/rehearsal-compare.cjs --project purple-planning --database "$db"
 
       # ── mode=check ─────────────────────────────────────────────────────────
       # Answers "is main actually live?" without touching anything.

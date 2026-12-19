@@ -18,7 +18,7 @@ const backup = 'Export Firestore (backup)';
 const contactCondition = "inputs.mode == 'deploy' && (inputs.targets == 'everything' || inputs.targets == 'hosting-only')";
 const functionCondition = "inputs.mode == 'deploy' && (inputs.targets == 'everything' || inputs.targets == 'functions-only')";
 const confirmCondition = "inputs.mode == 'deploy' || inputs.mode == 'baseline-apply'";
-const ciCondition = `${confirmCondition} || inputs.mode == 'export' || inputs.mode == 'shapes-count' || inputs.mode == 'orphans-dry-run'`;
+const ciCondition = `${confirmCondition} || inputs.mode == 'export' || inputs.mode == 'shapes-count' || inputs.mode == 'orphans-dry-run' || inputs.mode == 'rehearsal-compare'`;
 const contactRefusal = 'CONTACT_EMAIL secret is empty: add it before deploying the website';
 const refRefusal = 'Deploy workflow runs only from main';
 const confirmRefusal = 'Type the exact confirmation for this mode';
@@ -260,9 +260,9 @@ it('keeps the production workflows gated and baseline diagnostics private', () =
     check('payment baseline has no report argument or step summary output', Boolean(named('Payment baseline'))
         && !/--report|GITHUB_STEP_SUMMARY/.test(script(named('Payment baseline'))));
 
-    const order = [contactGuard, refGuard, confirmGuard, ciGuard].map(indexOf);
-    check('contact, ref, confirmation and CI guards are the first four steps, then checkout', order.join(',') === '0,1,2,3'
-        && deploySteps[4]?.startsWith('uses: actions/checkout@') === true);
+    const order = [contactGuard, refGuard, 'Refuse a bad database name', confirmGuard, ciGuard].map(indexOf);
+    check('contact, ref, database, confirmation and CI guards are the first five steps, then checkout', order.join(',') === '0,1,2,3,4'
+        && deploySteps[5]?.startsWith('uses: actions/checkout@') === true);
     for (const [name, condition] of [[contactGuard, contactCondition], [refGuard, ''], [confirmGuard, confirmCondition], [ciGuard, ciCondition]]) {
         check(`${name} has the exact condition`, indexOf(name) >= 0
             && (named(name).match(/^ {8}if: (.+)$/m)?.[1] ?? '') === condition);

@@ -29,6 +29,18 @@ const exportLines = [
 const lines = (...values) => `${values.join('\n')}\n`;
 const withheld = (step, count) => lines(`${step}: withheld ${count} line(s)`, `${step}: failed (withheld output)`);
 
+const compareLines = [
+    ...'F1 F2 F3 F4 S1 S1b S1c S2 S2b S2c S3 S4 S5 S5b S6 S6b S7 D1 D2 D3 D4 D5 D6 D7 D8 D9 D-blocked D-closed R1a R1a2 R1b R1b2 R2 R2b R3a R3e R3b R3c-debt R3c-account R3c-plan R3d B-transactions B-receipts B-to-create B-mismatches B-after-cutover'
+        .split(' ').map((label, index) => `Compare: ${label}: ${index % 2 ? 'differs' : 'same'}`),
+    'Compare: note: live data may have changed since the backup time',
+    'PASS-data: no', 'PASS-data-without-creation-time-labels: yes', 'PASS-money: no',
+];
+const compareRefusals = [
+    'Compare stopped: a tool failed (details withheld)',
+    'Compare stopped: the database name is not allowed',
+    'Compare stopped: --project is required',
+];
+
 function runCase({ step, out = '', err = '', code = 0, stdout, status, setup }) {
     const temp = fs.mkdtempSync(path.join(process.env.RUNNER_TEMP || os.tmpdir(), 'public-log-fixture-'));
     try {
@@ -88,6 +100,30 @@ test('public log reports export status without printing the operation or backup 
     runCase({ step: 'export', out: lines(...exportLines), err: lines(privateLine), stdout: lines('Export: done'), status: 0 });
     runCase({ step: 'export', out: lines(...exportLines), err: lines(privateLine), code: 3,
         stdout: lines('export: failed (exit 3)'), status: 3 });
+});
+
+test('public log accepts only the approved rehearsal output labels', () => {
+    const out = lines(...compareLines);
+    runCase({ step: 'rehearsal', out, stdout: out, status: 0 });
+    for (const refusal of compareRefusals) {
+        runCase({ step: 'rehearsal', out: lines(refusal, 'PASS-data: yes'), err: lines(privateLine), code: 7,
+            stdout: lines(refusal, 'rehearsal: failed'), status: 1 });
+    }
+});
+
+test('the rehearsal public log fails without numbers or PASS lines when a private value appears', () => {
+    for (const unknown of ['Compare: F9: same', 'Compare: F1: 17', 'Compare: F1: r0-20261217', privateLine]) {
+        runCase({ step: 'rehearsal', out: lines(...compareLines, unknown), stdout: lines('rehearsal: failed'), status: 1 });
+    }
+    runCase({ step: 'rehearsal', out: lines(...compareLines), code: 7, stdout: lines('rehearsal: failed'), status: 1 });
+});
+
+test('the existing tool logs preserve the new database refusals', () => {
+    const shapesRefusal = 'Shapes count stopped: the database name is not allowed';
+    runCase({ step: 'shapes', out: lines(shapesRefusal), code: 1, stdout: lines(shapesRefusal, 'shapes: failed (exit 1)'), status: 1 });
+    for (const refusal of ['Baseline stopped: the database name is not allowed', 'Baseline stopped: a copy is never written']) {
+        runCase({ step: 'baseline', err: lines(refusal), code: 1, stdout: lines(refusal, 'baseline: failed (exit 1)'), status: 1 });
+    }
 });
 
 const usage = 'public-log: usage: --step <name> -- <command...>';
