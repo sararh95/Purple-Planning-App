@@ -379,3 +379,60 @@ describe('correcting a failed onboarding item', () => {
         expect(finance.completeOnboarding).toHaveBeenCalledTimes(1);
     });
 });
+
+describe('onboarding review regressions', () => {
+    function editBrowserBalance(value: string, badInput: boolean) {
+        hooks.index = 0;
+        const balance = [...walk(Onboarding({}))].find(element => element.props.placeholder === '0.00');
+        if (!balance?.props.onChange) throw new Error('Balance input unavailable');
+
+        const input = { value, validity: { badInput } };
+        const event = { target: input, currentTarget: input };
+        if ('onInput' in balance.props && typeof balance.props.onInput === 'function') {
+            balance.props.onInput(event);
+        }
+        // React can omit onChange when the number input's DOM value stays empty.
+        if (value !== balance.props.value) balance.props.onChange(event);
+    }
+
+    it.each([
+        ['with a name', 'Checking', 'Add a balance for Checking, or clear the boxes.'],
+        ['without a name', '', 'Plan a Trip'],
+    ])('MF-1 refuses an unfinished balance %s and treats a cleared balance as empty', (_case, name, afterClearing) => {
+        const page = atAccounts();
+        page.change(name, 'e.g. Chase Sapphire');
+        editBrowserBalance('', true);
+
+        page.click('Continue');
+
+        expect.soft(page.text()).toContain('Enter the balance as a number, or clear the boxes.');
+        expect(page.text()).toContain('Add your Accounts');
+
+        editBrowserBalance('', false);
+        page.click('Continue');
+
+        expect(page.text()).toContain(afterClearing);
+        expect(page.text()).not.toContain('Enter the balance as a number, or clear the boxes.');
+    });
+
+    it('MF-2 names a failed item by its original name while the correction is empty', async () => {
+        finance.addAccount.mockImplementation(async account => account.name.length > 0 && account.name.length <= 50);
+        const page = atAccounts();
+        addItem(page, { name: longName });
+        lastStep(page, 1);
+
+        await page.finish();
+        const originalField = `Corrected name for ${longName}`;
+        const stillTooLong = 'B'.repeat(51);
+        page.change(stillTooLong, originalField);
+        await page.finish();
+        page.change('', `Corrected name for ${stillTooLong}`);
+        await page.finish();
+
+        expect.soft(page.text()).toContain(`We could not save ${longName}. The name cannot be empty.`);
+        expect.soft(page.text()).toContain(originalField);
+        expect(page.value(originalField)).toBe('');
+        expect(finance.addAccount.mock.lastCall?.[0]).toMatchObject({ id: finance.addAccount.mock.calls[0][0].id, name: '' });
+        expect(finance.completeOnboarding).not.toHaveBeenCalled();
+    });
+});
