@@ -91,7 +91,10 @@ interface FinanceContextType extends FinanceState {
     // Both of these return patchData's boolean. Declaring them void meant no
     // consumer outside the provider could apply the contract — a caller writing
     // `if (!await updateSubscription(...))` got an always-true branch.
-    updateSubscription: (id: string, updates: Partial<Subscription>) => Promise<boolean>;
+    updateSubscription: (id: string, updates: Partial<Subscription>, edit?: {
+        opened: Subscription;
+        lifecyclePatch: Pick<Subscription, 'endDate' | 'inactivePeriods'>;
+    }) => Promise<boolean>;
     deleteSubscription: (id: string) => Promise<boolean>;
     addDebt: (debt: Debt) => Promise<boolean>;
     updateDebt: (id: string, updates: Partial<Debt>) => Promise<boolean>;
@@ -974,17 +977,31 @@ const FinanceSession: React.FC<{ children: ReactNode }> = ({ children }) => {
 
     const addSubscription = (sub: Subscription) => saveData('subscriptions', sub);
 
-    const updateSubscription = (id: string, updates: Partial<Subscription>): Promise<boolean> => {
+    const updateSubscription: FinanceContextType['updateSubscription'] = (id, updates, edit) => {
         const scheduleKeys = ['renewalDate', 'frequency', 'cost', 'startDate', 'endDate'] as const;
-        if (!scheduleKeys.some(key => Object.hasOwn(updates, key))) return patchData('subscriptions', id, updates);
+        if (!edit && !scheduleKeys.some(key => Object.hasOwn(updates, key))) return patchData('subscriptions', id, updates);
         if (!user) return Promise.resolve(false);
         // Save the old schedule and the edit together; a stale form cannot erase history.
         return commitWrite(runTransaction(db, async tx => {
             const ref = doc(db, 'users', user.uid, 'subscriptions', id);
             const snapshot = await tx.get(ref);
-            if (!snapshot.exists()) throw new Error('Subscription no longer exists.');
-            const current = { ...snapshot.data(), id } as Subscription;
-            const patch = subscriptionSchema.partial().parse(updates);
+            const current = snapshot.exists() ? { ...snapshot.data(), id } as Subscription : null;
+            if (edit) {
+                // Compare values on every transaction attempt. Firestore reads return new arrays and maps.
+                const sameValue = (opened: unknown, stored: unknown): boolean => {
+                    if (Object.is(opened, stored)) return true;
+                    if (!opened || !stored || typeof opened !== 'object' || typeof stored !== 'object'
+                        || Array.isArray(opened) !== Array.isArray(stored)) return false;
+                    const entries = Object.entries(opened);
+                    return entries.length === Object.keys(stored).length && entries.every(([key, value]) =>
+                        Object.hasOwn(stored, key) && sameValue(value, (stored as Record<string, unknown>)[key]));
+                };
+                if (!current || !sameValue(edit.opened, current)) {
+                    throw new Error('This subscription changed while you were editing, so reopen Edit and try again.');
+                }
+            }
+            if (!current) throw new Error('Subscription no longer exists.');
+            const patch = subscriptionSchema.partial().parse({ ...updates, ...edit?.lifecyclePatch });
             if (scheduleKeys.some(key => Object.hasOwn(patch, key) && patch[key] !== current[key])) {
                 let effectiveUntil = getTodayLocalDateString();
                 // Never change an already-settled future bill either. Keep the old
@@ -1816,10 +1833,32 @@ const FinanceSession: React.FC<{ children: ReactNode }> = ({ children }) => {
                         calculateAccruedInterest(debt.balance, debt.rate, startDateStr, todayStr);
 
                     if (diffDays > 0) {
-                        // Check if it's significant enough to write (e.g. > $0.01) to save writes?
-                        // Actually, accumulating small amounts is the point. 
-                        // But let's round reasonable.
-                        const newBalance = debt.balance + interestAccrued;
+                        const balanceWithInterest = debt.balance + interestAccrued;
+                        const cents = Math.abs(balanceWithInterest) * 100;
+                        let newBalance = Math.sign(balanceWithInterest) * Math.round(cents) / 100;
+
+                        // Near a half cent, use the decimal inputs to distinguish a true tie
+                        // from nearby amounts that binary arithmetic can move across the tie.
+                        const halfCent = Math.floor(cents) + 0.5;
+                        if (Number.isFinite(balanceWithInterest) &&
+                            (!Number.isFinite(cents) || Math.abs(cents - halfCent) <= cents * Number.EPSILON * 4)) {
+                            const decimalRatio = (value: number) => {
+                                const [mantissa, exponent = '0'] = value.toString().split('e');
+                                const places = (mantissa.split('.')[1]?.length ?? 0) - Number(exponent);
+                                const digits = BigInt(mantissa.replace('.', ''));
+                                return places < 0
+                                    ? [digits * 10n ** BigInt(-places), 1n]
+                                    : [digits, 10n ** BigInt(places)];
+                            };
+                            const [principal, principalScale] = decimalRatio(debt.balance);
+                            const [apr, aprScale] = decimalRatio(debt.rate);
+                            const annualDivisor = 36500n * aprScale;
+                            const denominator = principalScale * annualDivisor;
+                            const scaledSum = principal * (annualDivisor + apr * BigInt(diffDays)) * 100n;
+                            const magnitude = scaledSum < 0n ? -scaledSum : scaledSum;
+                            const roundedCents = (2n * magnitude + denominator) / (2n * denominator);
+                            newBalance = Math.sign(balanceWithInterest) * Number(`${roundedCents}e-2`);
+                        }
 
                         if (import.meta.env.DEV) {
                             console.log(`[InterestTicker] Accruing ${formatCurrency(interestAccrued)} on ${debt.name} (${diffDays} days)`);
