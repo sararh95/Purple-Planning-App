@@ -46,7 +46,10 @@ export function correctDebtBalanceCommand(db: Firestore, uid: string, id: string
  */
 const LOAN_FORM_FIELDS = ['disbursementDate', 'status', 'graduationDate', 'originationFee', 'originalPrincipal'] as const;
 
-export type DebtDetailsEdit = Omit<Partial<Debt>, 'id' | 'balance' | 'studentLoanDetails'> & {
+export type DebtDetailsEdit = Omit<Partial<Debt>, 'id' | 'balance' | 'studentLoanDetails' | 'creditLimit' | 'startDate'> & {
+    // Null explicitly clears the field. Undefined leaves the loaded value in place.
+    creditLimit?: number | null;
+    startDate?: string | null;
     studentLoanDetails?: Omit<NonNullable<Debt['studentLoanDetails']>, 'lastInterestDate'>;
 };
 
@@ -62,19 +65,29 @@ export type DebtDetailsEdit = Omit<Partial<Debt>, 'id' | 'balance' | 'studentLoa
  */
 export async function editDebtCommand(db: Firestore, uid: string, loaded: Debt, edit: DebtDetailsEdit,
     correction: { balance: number; commandId: string } | null, date: string) {
-    const { studentLoanDetails: loan, ...fields } = edit;
-    if (correction && !Number.isFinite(correction.balance)) throw new Error('Enter a valid balance.');
-    const checked = debtSchema.safeParse({
-        ...loaded, ...fields, id: loaded.id,
+    const { studentLoanDetails: loan, creditLimit, startDate, ...fields } = edit;
+    const changes = Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined));
+    if (creditLimit != null && creditLimit !== loaded.creditLimit) changes.creditLimit = creditLimit;
+    if (startDate != null && startDate !== loaded.startDate) changes.startDate = startDate;
+
+    const intended = {
+        ...loaded, ...changes, id: loaded.id,
         balance: correction ? correction.balance : loaded.balance,
         studentLoanDetails: loan ? { ...loaded.studentLoanDetails, ...loan } : loaded.studentLoanDetails,
-    });
+    };
+    if (creditLimit === null) delete intended.creditLimit;
+    if (startDate === null) delete intended.startDate;
+    if (startDate === null && (intended.frequency === 'weekly' || intended.frequency === 'bi-weekly')) {
+        throw new Error('Enter a first payment date for weekly or every-two-weeks payments.');
+    }
+    if (correction && !Number.isFinite(correction.balance)) throw new Error('Enter a valid balance.');
+    const checked = debtSchema.safeParse(intended);
     if (!checked.success) throw new Error(`Invalid update data: ${checked.error.issues[0]?.message ?? 'Check the entered values'}`);
-    // Undefined top-level fields are left as stored, as `patchData` does. An
-    // emptied loan field is cleared.
-    const update: Record<string, unknown> = JSON.parse(JSON.stringify(fields));
+    const update: Record<string, unknown> = JSON.parse(JSON.stringify(changes));
+    if (creditLimit === null) update.creditLimit = deleteField();
+    if (startDate === null) update.startDate = deleteField();
     if (loan) for (const key of LOAN_FORM_FIELDS) update[`studentLoanDetails.${key}`] = loan[key] ?? deleteField();
-    await updateDoc(doc(db, 'users', uid, 'debts', loaded.id), update);
+    if (Object.keys(update).length > 0) await updateDoc(doc(db, 'users', uid, 'debts', loaded.id), update);
     if (correction) await correctDebtBalanceCommand(db, uid, loaded.id, correction.balance, loaded.balance, correction.commandId, date);
 }
 

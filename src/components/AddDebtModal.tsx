@@ -125,7 +125,6 @@ const AddDebtModal: React.FC<AddDebtModalProps> = ({ isOpen, onClose, editingDeb
                 setBalance(String(editingDebt.balance));
                 setRate(String(editingDebt.rate));
                 setMinPayment(String(editingDebt.minPayment));
-                setCreditLimit(editingDebt.creditLimit ? String(editingDebt.creditLimit) : '');
                 setDueDate(editingDebt.dueDate ? String(editingDebt.dueDate) : '15');
                 setDebtFrequency(editingDebt.frequency || 'monthly');
                 setDebtStartDate(editingDebt.startDate || '');
@@ -136,6 +135,7 @@ const AddDebtModal: React.FC<AddDebtModalProps> = ({ isOpen, onClose, editingDeb
                     setProviderName(editingDebt.name);
                     setProviderCreditLimit(editingDebt.creditLimit ? String(editingDebt.creditLimit) : '');
                 } else {
+                    setCreditLimit(editingDebt.creditLimit == null ? '' : String(editingDebt.creditLimit));
                     setStep('standard_form');
                 }
 
@@ -301,7 +301,15 @@ const AddDebtModal: React.FC<AddDebtModalProps> = ({ isOpen, onClose, editingDeb
                 // without touching `lastInterestDate` (the form has no such field,
                 // and its copy can be older than the stored one), and runs the
                 // correction last, which restarts a student loan's interest clock.
-                if (!await editDebt(editingDebt, debtData, correction)) return;
+                const savedLimit = editingDebt.creditLimit ?? undefined;
+                const enteredLimit = creditLimit === '' ? undefined : Number(creditLimit);
+                const savedDate = editingDebt.startDate || undefined;
+                const detailsEdit = {
+                    ...debtData,
+                    creditLimit: enteredLimit === savedLimit ? undefined : debtData.creditLimit ?? null,
+                    startDate: debtData.startDate === savedDate ? undefined : debtData.startDate ?? null,
+                };
+                if (!await editDebt(editingDebt, detailsEdit, correction)) return;
                 toast.success(`${name} updated successfully!`);
             } else {
                 // Add new debt
