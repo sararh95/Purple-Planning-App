@@ -14,6 +14,8 @@ import { cardPaymentBreakdown } from '../../utils/spendingTotals';
 import { budgetDocId } from '../../utils/budgetId';
 import { budgetCreateProblem } from '../../utils/budgetDuplicate';
 import { carryFor, closeChoiceProblem, missingMoneyAfterActionChange, parseMoneyInput } from '../../utils/monthEndRules';
+import { isClosedMonth } from '../../services/monthClosure';
+import { monthCloseProblem } from '../../utils/monthClosable';
 
 interface MonthEndWizardProps {
     month: Date; // The month we are closing (e.g., Jan 1st)
@@ -89,6 +91,8 @@ const MonthEndWizard: React.FC<MonthEndWizardProps> = ({ month, onClose }) => {
     // Check for existing closure (Draft or Final)
     const closureId = `${month.getFullYear()}-${String(month.getMonth() + 1).padStart(2, '0')}`;
     const existingClosure = useMemo(() => monthlyClosures.find(c => c.id === closureId), [monthlyClosures, closureId]);
+    const isClosed = isClosedMonth(existingClosure);
+    const closeDateProblem = step === 'summary' && !isClosed ? monthCloseProblem(closureId, getCurrentMonthId()) : '';
     const adjustedVariance = typeof adjustmentInput === 'string'
         ? parseMoneyInput(adjustmentInput, true)
         : adjustmentInput;
@@ -104,12 +108,11 @@ const MonthEndWizard: React.FC<MonthEndWizardProps> = ({ month, onClose }) => {
             setTargetSinkingFundId(existingClosure.targetGoalId || null);
             if (existingClosure.adjustedSurplus !== undefined) setAdjustmentInput(existingClosure.adjustedSurplus);
 
-            // If finalized, jump straight to summary (Review Mode)
-            if (existingClosure.status === 'finalized') {
+            if (isClosed) {
                 setStep('summary');
             }
         }
-    }, [existingClosure, chooseVarianceAction]);
+    }, [existingClosure, isClosed, chooseVarianceAction]);
 
     // --- STEP 1: RECONCILIATION DATA ---
     const problemTransactions = useMemo(() => {
@@ -355,6 +358,11 @@ const MonthEndWizard: React.FC<MonthEndWizardProps> = ({ month, onClose }) => {
             setCloseProblem(INVALID_ADJUSTMENT_MESSAGE);
             return;
         }
+        const dateProblem = isClosed ? '' : monthCloseProblem(closureId, getCurrentMonthId());
+        if (dateProblem) {
+            setCloseProblem(dateProblem);
+            return;
+        }
         const carry = carryFor({ variance, adjusted: adjustedVariance, action: selectedVarianceAction, missingMoney: isPhantomSurplus });
         const problem = closeChoiceProblem({ action: selectedVarianceAction, targetGoalId: targetSinkingFundId, carry });
         setCloseProblem(problem);
@@ -448,14 +456,14 @@ const MonthEndWizard: React.FC<MonthEndWizardProps> = ({ month, onClose }) => {
                 <div className="p-6 border-b border-[var(--color-surface-border)] flex justify-between items-center bg-[var(--color-background-surface)] rounded-t-2xl">
                     <div>
                         <h2 className="text-xl font-bold text-[var(--color-text-main)]">
-                            {existingClosure?.status === 'draft' ? `Preparing ${monthName}` : existingClosure?.status === 'finalized' ? `Reviewing ${monthName} (Closed)` : `Closing ${monthName}`}
+                            {isClosed ? `Reviewing ${monthName} (Closed)` : existingClosure?.status === 'draft' ? `Preparing ${monthName}` : `Closing ${monthName}`}
                         </h2>
-                        {existingClosure?.status !== 'finalized' && (
+                        {!isClosed && (
                             <p className="text-sm text-[var(--color-text-muted)]">Step {step === 'reconciliation' ? 1 : step === 'income-audit' ? 2 : step === 'financial-health' ? 3 : 4} of 4</p>
                         )}
                     </div>
                     <div className="flex items-center gap-2">
-                        {existingClosure?.status !== 'finalized' && (
+                        {!isClosed && (
                             <button
                                 onClick={handleSaveDraft}
                                 className="text-primary font-bold text-sm px-4 py-2 hover:bg-primary/5 rounded-xl transition-colors"
@@ -1243,6 +1251,9 @@ const MonthEndWizard: React.FC<MonthEndWizardProps> = ({ month, onClose }) => {
                 </div>
 
                 {/* Footer Controls */}
+                {closeDateProblem && closeDateProblem !== closeProblem && (
+                    <p className="px-6 pb-2 text-right text-sm text-[var(--color-text-muted)]">{closeDateProblem}</p>
+                )}
                 <div className="p-6 border-t border-[var(--color-surface-border)] flex justify-between">
                     <button
                         onClick={() => {
@@ -1294,7 +1305,7 @@ const MonthEndWizard: React.FC<MonthEndWizardProps> = ({ month, onClose }) => {
                         </button>
                     ) : (
                         <div className="flex gap-3">
-                            {existingClosure?.status === 'finalized' && (
+                            {isClosed && (
                                 <button
                                     onClick={handleReopenMonth}
                                     className="px-6 py-2 bg-amber-500 hover:bg-amber-600 text-white rounded-lg text-sm font-bold shadow-lg shadow-amber-500/25 transition-all flex items-center gap-2"
@@ -1308,7 +1319,7 @@ const MonthEndWizard: React.FC<MonthEndWizardProps> = ({ month, onClose }) => {
                                 className="px-8 py-2 bg-emerald-500 hover:bg-emerald-600 text-white rounded-lg text-sm font-bold shadow-lg shadow-emerald-500/25 transition-all flex items-center gap-2"
                             >
                                 <span className="material-symbols-outlined text-[18px]">lock</span>
-                                {isSaving ? 'Saving…' : existingClosure?.status === 'finalized' ? 'Update Closure' : 'Confirm & Close Month'}
+                                {isSaving ? 'Saving…' : isClosed ? 'Update Closure' : 'Confirm & Close Month'}
                             </button>
                         </div>
                     )}

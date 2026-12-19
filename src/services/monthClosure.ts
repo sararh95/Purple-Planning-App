@@ -1,8 +1,11 @@
 import { doc, runTransaction, type Firestore } from 'firebase/firestore';
 import type { MonthlyClosure } from '../types';
+import { getCurrentMonthId } from '../utils/dateUtils';
+import { monthCloseProblem } from '../utils/monthClosable';
 
 const cents = (value: number) => Math.round(value * 100);
-const closed = (value?: MonthlyClosure) => value?.status === 'finalized' || value?.isClosed;
+export const isClosedMonth = (value?: MonthlyClosure): boolean => value?.status === 'finalized' || Boolean(value?.isClosed);
+const closed = isClosedMonth;
 const validMonth = (id: string) => /^\d{4}-(0[1-9]|1[0-2])$/.test(id);
 function effect(closure: MonthlyClosure) {
     const surplus = cents(closure.surplus) / 100;
@@ -42,6 +45,8 @@ export function finalizeMonthCommand(db: Firestore, uid: string, closure: Monthl
             }
             throw new Error('This month is already closed. Reopen it before changing its action.');
         }
+        const dateProblem = monthCloseProblem(closure.id, getCurrentMonthId());
+        if (dateProblem) throw new Error(dateProblem);
         if (current?.legacyEffectsUntracked && desired.appliedGoal) throw new Error('This older closure has no allocation receipt. Its goal funding cannot be safely applied again.');
         if (closed(nextDoc.data() as MonthlyClosure) && (!current?.effectsVersion || desired.carryAmount !== current.carryAmount)) throw new Error('Next month is already closed. Reopen it before changing its carry.');
         const prior = current?.appliedGoal;
