@@ -504,3 +504,99 @@ test('G4 the unchanged saved category can move to a month that offers it', async
     await expectIncome(data, { ...foodRefund(notes), id, date: otherDate });
     await expectMoney(data, 1015, 40, 15);
 });
+
+test('MF1 deselecting the reimbursement source keeps the last explicit category after its budget is removed', async ({ page, request }, info) => {
+    const { data } = await seed(page, request, 'mf1-category');
+    const original = 'Original Food reimbursement';
+    const id = await seedFoodRefund(page, data, original);
+    const dialog = await openEdit(page, original);
+    await expect(tile(dialog, 'Food')).toHaveCSS('background-color', green);
+    await tile(dialog, 'Travel').click();
+    await expect(tile(dialog, 'Travel')).toHaveCSS('background-color', green);
+    await data.remove('budgets/travel');
+    await expect(tile(dialog, 'Travel')).toHaveCount(0);
+    await expect(tile(dialog, 'Food')).not.toHaveCSS('background-color', green);
+    expect(await data.get('budgets/travel')).toBeNull();
+
+    await budgets(dialog).getByRole('button', { name: 'Change Source', exact: true }).click();
+    await expect(budgets(dialog)).toHaveCount(0);
+    await expect(sourceTile(dialog, 'Work Refund')).not.toHaveCSS('background-color', green);
+    await page.screenshot({ path: info.outputPath('deselected-after-budget-removal.png') });
+    await save(page, dialog, true);
+    const expected = { ...foodRefund(original), id, category: 'Travel', sourceId: '' };
+    const readTotals = async () => [
+        (await data.get('accounts/checking')).balance,
+        (await data.get('budgets/food')).spent,
+        await data.get('budgets/travel'),
+    ];
+    await expectIncome(data, expected);
+    await expect.poll(readTotals).toEqual([1015, 40, null]);
+    await reloadRow(page, original);
+    await expectIncome(data, expected);
+    await expect.poll(readTotals).toEqual([1015, 40, null]);
+});
+
+test('MF1 deleting the only reimbursement source leaves Change Source available to recover the draft', async ({ page, request }, info) => {
+    const { data } = await seed(page, request, 'mf1-deleted');
+    const dialog = await openAdd(page, 'Work Refund');
+    const notes = 'Draft with a deleted source';
+    await fill(dialog, notes);
+    await data.remove('incomeSources/refund');
+    await expect(sourceTile(dialog, 'Work Refund')).toHaveCount(0);
+    const before = await snapshot(data);
+    const submit = dialog.getByRole('button', { name: 'Log Income', exact: true });
+    await submit.click();
+    await expect(message(page, 'This income source no longer exists. Choose another source before saving.')).toBeVisible();
+    await expect(message(page, logged)).toBeHidden();
+    expect(await snapshot(data)).toEqual(before);
+    const deselect = dialog.getByRole('button', { name: 'Change Source', exact: true });
+    expect(await deselect.count()).toBe(1);
+    await page.screenshot({ path: info.outputPath('deleted-reimbursement-source-recovery.png') });
+    await deselect.click();
+
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByPlaceholder('0.00')).toHaveValue('15');
+    await expect(notesField(dialog)).toHaveValue(notes);
+    await expect(dateField(dialog)).toHaveValue(currentDate);
+    await expect(accountField(dialog)).toHaveValue('account:checking');
+    await expect(budgets(dialog)).toHaveCount(0);
+    await save(page, dialog);
+    const expected = { ...foodRefund(notes), category: 'Income', sourceId: '' };
+    const id = await expectIncome(data, expected);
+    await expectMoney(data, 1015, 40, 0);
+    expect(await data.list('incomeSources')).toEqual([]);
+    await reloadRow(page, notes);
+    await expectIncome(data, { ...expected, id });
+});
+
+test('MF1 a rename after a reimbursement becomes salary uses the final source name', async ({ page, request, context }) => {
+    const { data, refund } = await seed(page, request, 'mf1-rename', { name: 'Original Refund' });
+    const dialog = await openAdd(page, refund.name);
+    const notes = 'Salary draft after a second rename';
+    await fill(dialog, notes);
+    await tile(dialog, 'Food').click();
+    await expect(tile(dialog, 'Food')).toHaveCSS('background-color', green);
+    await data.set('incomeSources/refund', { ...refund, name: 'Travel', type: 'salary' });
+    await expect(sourceTile(dialog, 'Travel')).toContainText('Est: $90');
+    await expect(budgets(dialog)).toHaveCount(0);
+
+    const other = await context.newPage();
+    await other.goto('/#/income');
+    await other.getByRole('button', { name: 'Manage income source Travel', exact: true }).click();
+    await other.getByRole('button', { name: 'Edit', exact: true }).click();
+    const sourceEditor = other.getByRole('dialog');
+    await sourceEditor.locator('input[type="text"]').first().fill('Final Salary');
+    await sourceEditor.getByRole('button', { name: 'Save Changes', exact: true }).click();
+    await expect(sourceEditor).toHaveCount(0);
+    expect(await data.get('incomeSources/refund')).not.toHaveProperty('_categoryRename');
+    await expectDraft(dialog, 'Final Salary', notes, currentDate);
+    await other.close();
+
+    await save(page, dialog);
+    const expected = { ...foodRefund(notes), category: 'Final Salary' };
+    const id = await expectIncome(data, expected);
+    await expectMoney(data, 1015, 40, 0);
+    await reloadRow(page, notes);
+    await expectIncome(data, { ...expected, id });
+    await expectMoney(data, 1015, 40, 0);
+});
