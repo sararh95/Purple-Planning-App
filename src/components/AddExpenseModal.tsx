@@ -92,10 +92,11 @@ export const AddExpenseModal: React.FC<AddExpenseModalProps> = ({ onSave, onCanc
     const [selectedSubscription, setSelectedSubscription] = useState<Subscription | null>(null);
     const [selectedIncomeSource, setSelectedIncomeSource] = useState<IncomeSource | null>(null);
     const [reimbursementBudget, setReimbursementBudget] = useState<ReimbursementBudgetChoice | null>(null);
-    const previousIncomeSource = useRef<IncomeSource | null>(null);
     // Resolve the selected ID against the latest snapshot without resetting the draft.
     const currentIncomeSource = selectedIncomeSource && incomeSources.find(source => source.id === selectedIncomeSource.id);
+    const sourceWasReimbursement = selectedIncomeSource?.type === 'reimbursement';
     const isReimbursement = expenseType === 'income' && currentIncomeSource?.type === 'reimbursement';
+    const canDeselectMissingReimbursement = expenseType === 'income' && sourceWasReimbursement && !currentIncomeSource;
     const refundBudgetIsAvailable = !!reimbursementBudget && availableCategories.some(budget => budget.category === reimbursementBudget.category);
     const canKeepSavedCategory = reimbursementBudget?.origin === 'saved' && date.slice(0, 7) === transaction?.date.slice(0, 7);
     const reimbursementCategory = reimbursementBudget && (refundBudgetIsAvailable || canKeepSavedCategory)
@@ -103,18 +104,16 @@ export const AddExpenseModal: React.FC<AddExpenseModalProps> = ({ onSave, onCanc
     const previewCategory = isReimbursement ? reimbursementCategory : category;
 
     useEffect(() => {
-        if (currentIncomeSource) {
-            const previous = previousIncomeSource.current;
-            if (previous?.id === currentIncomeSource.id && previous.type === 'reimbursement' && currentIncomeSource.type !== 'reimbursement') {
-                setCategory(currentIncomeSource.name);
-            }
-            previousIncomeSource.current = currentIncomeSource;
+        if (currentIncomeSource && sourceWasReimbursement !== (currentIncomeSource.type === 'reimbursement')) {
+            if (sourceWasReimbursement) setCategory(currentIncomeSource.name);
+            // Use the label at the transition as the starting point for later ordinary renames.
+            setSelectedIncomeSource(currentIncomeSource);
         }
         // A pick that disappeared must stay cleared if the category returns to the list.
         if (reimbursementBudget && (!isReimbursement || (reimbursementBudget.origin === 'picked' && !refundBudgetIsAvailable))) {
             setReimbursementBudget(null);
         }
-    }, [currentIncomeSource, isReimbursement, reimbursementBudget, refundBudgetIsAvailable]);
+    }, [currentIncomeSource, isReimbursement, reimbursementBudget, refundBudgetIsAvailable, sourceWasReimbursement]);
     /**
      * Where the money came from — spec `B8`, `DEBT_SPEC` Part 6.
      *
@@ -935,12 +934,14 @@ export const AddExpenseModal: React.FC<AddExpenseModalProps> = ({ onSave, onCanc
                         </div>
                     )}
 
-                    {isReimbursement && (
+                    {(isReimbursement || canDeselectMissingReimbursement) && (
                         <div className="space-y-3">
                             <div className="flex justify-between items-center">
-                                <label className="block text-xs font-bold text-gray-500 dark:text-purple-300/80 uppercase tracking-wider">
-                                    Select Budget to Refund
-                                </label>
+                                {isReimbursement && (
+                                    <label className="block text-xs font-bold text-gray-500 dark:text-purple-300/80 uppercase tracking-wider">
+                                        Select Budget to Refund
+                                    </label>
+                                )}
                                 <button
                                     type="button"
                                     onClick={() => {
@@ -955,28 +956,34 @@ export const AddExpenseModal: React.FC<AddExpenseModalProps> = ({ onSave, onCanc
                                 </button>
                             </div>
 
-                            <div className="grid grid-cols-3 gap-2.5 max-h-60 overflow-y-auto custom-scrollbar p-2">
-                                {availableCategories.map(budget => {
-                                    const isSelected = reimbursementCategory === budget.category;
-                                    return (
-                                        <button
-                                            key={budget.id}
-                                            type="button"
-                                            onClick={() => setReimbursementBudget({ category: budget.category, origin: 'picked' })}
-                                            style={isSelected ? { background: '#10b981' } : undefined}
-                                            className={`group relative flex flex-col items-center justify-center p-2.5 rounded-xl border transition-all duration-300 hover:scale-105 hover:shadow-xl ${isSelected
-                                                ? 'border-transparent shadow-lg shadow-emerald-600/40 scale-[1.02] text-white'
-                                                : 'bg-white dark:bg-white/5 border-gray-100 dark:border-white/10 hover:border-emerald-300 dark:hover:border-emerald-500/50 hover:bg-gray-50 dark:hover:bg-white/10 text-gray-700 dark:text-white'
-                                                }`}
-                                        >
-                                            <div className={`size-8 rounded-lg flex items-center justify-center mb-1.5 transition-all ${isSelected ? 'bg-white/20 ring-2 ring-white/40' : 'bg-emerald-50 dark:bg-emerald-500/10'}`}>
-                                                <span className={`material-symbols-outlined text-[16px] ${isSelected ? 'text-white' : 'text-emerald-500 dark:text-emerald-400'}`}>category</span>
-                                            </div>
-                                            <p className="font-bold text-[10px] text-center truncate w-full">{budget.category}</p>
-                                        </button>
-                                    );
-                                })}
-                            </div>
+                            {isReimbursement && (
+                                <div className="grid grid-cols-3 gap-2.5 max-h-60 overflow-y-auto custom-scrollbar p-2">
+                                    {availableCategories.map(budget => {
+                                        const isSelected = reimbursementCategory === budget.category;
+                                        return (
+                                            <button
+                                                key={budget.id}
+                                                type="button"
+                                                onClick={() => {
+                                                    // Preserve the explicit category if the source is later cleared.
+                                                    setCategory(budget.category);
+                                                    setReimbursementBudget({ category: budget.category, origin: 'picked' });
+                                                }}
+                                                style={isSelected ? { background: '#10b981' } : undefined}
+                                                className={`group relative flex flex-col items-center justify-center p-2.5 rounded-xl border transition-all duration-300 hover:scale-105 hover:shadow-xl ${isSelected
+                                                    ? 'border-transparent shadow-lg shadow-emerald-600/40 scale-[1.02] text-white'
+                                                    : 'bg-white dark:bg-white/5 border-gray-100 dark:border-white/10 hover:border-emerald-300 dark:hover:border-emerald-500/50 hover:bg-gray-50 dark:hover:bg-white/10 text-gray-700 dark:text-white'
+                                                    }`}
+                                            >
+                                                <div className={`size-8 rounded-lg flex items-center justify-center mb-1.5 transition-all ${isSelected ? 'bg-white/20 ring-2 ring-white/40' : 'bg-emerald-50 dark:bg-emerald-500/10'}`}>
+                                                    <span className={`material-symbols-outlined text-[16px] ${isSelected ? 'text-white' : 'text-emerald-500 dark:text-emerald-400'}`}>category</span>
+                                                </div>
+                                                <p className="font-bold text-[10px] text-center truncate w-full">{budget.category}</p>
+                                            </button>
+                                        );
+                                    })}
+                                </div>
+                            )}
                         </div>
                     )}
 
