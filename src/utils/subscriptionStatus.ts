@@ -50,7 +50,7 @@ export function subscriptionEndDateEdit(
         period.reason === 'cancelled' && !period.endDate && period.startDate === oldEnd;
 
     if (endDate) {
-        if (endDate <= oldEnd || subscriptionStateOn(saved, today) !== 'cancelled' || !periods.some(matchesEnd)) return {};
+        if (!periods.some(matchesEnd)) return {};
         return { endDate, inactivePeriods: periods.map(period => matchesEnd(period) ? { ...period, startDate: endDate } : period) };
     }
 
