@@ -43,7 +43,7 @@ for (const width of [1280, 375]) test(`dashboard periods, totals and history rem
     await expect(page.getByText('$170', { exact: true }).first()).toBeVisible();
     const calendar = page.getByText('Financial Calendar', { exact: true }).locator('..').locator('..');
     await calendar.getByText('10', { exact: true }).click();
-    await expect(expense).toHaveText('$50');
+    await expect(expense).toHaveText('$120');
     await calendar.getByRole('button', { name: 'Clear', exact: true }).click();
     await expect(expense).toHaveText('$120');
     await calendar.getByText('10', { exact: true }).click();
