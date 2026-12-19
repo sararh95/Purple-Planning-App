@@ -1813,10 +1813,32 @@ const FinanceSession: React.FC<{ children: ReactNode }> = ({ children }) => {
                         calculateAccruedInterest(debt.balance, debt.rate, startDateStr, todayStr);
 
                     if (diffDays > 0) {
-                        // Check if it's significant enough to write (e.g. > $0.01) to save writes?
-                        // Actually, accumulating small amounts is the point. 
-                        // But let's round reasonable.
-                        const newBalance = debt.balance + interestAccrued;
+                        const balanceWithInterest = debt.balance + interestAccrued;
+                        const cents = Math.abs(balanceWithInterest) * 100;
+                        let newBalance = Math.sign(balanceWithInterest) * Math.round(cents) / 100;
+
+                        // Near a half cent, use the decimal inputs to distinguish a true tie
+                        // from nearby amounts that binary arithmetic can move across the tie.
+                        const halfCent = Math.floor(cents) + 0.5;
+                        if (Number.isFinite(balanceWithInterest) &&
+                            (!Number.isFinite(cents) || Math.abs(cents - halfCent) <= cents * Number.EPSILON * 4)) {
+                            const decimalRatio = (value: number) => {
+                                const [mantissa, exponent = '0'] = value.toString().split('e');
+                                const places = (mantissa.split('.')[1]?.length ?? 0) - Number(exponent);
+                                const digits = BigInt(mantissa.replace('.', ''));
+                                return places < 0
+                                    ? [digits * 10n ** BigInt(-places), 1n]
+                                    : [digits, 10n ** BigInt(places)];
+                            };
+                            const [principal, principalScale] = decimalRatio(debt.balance);
+                            const [apr, aprScale] = decimalRatio(debt.rate);
+                            const annualDivisor = 36500n * aprScale;
+                            const denominator = principalScale * annualDivisor;
+                            const scaledSum = principal * (annualDivisor + apr * BigInt(diffDays)) * 100n;
+                            const magnitude = scaledSum < 0n ? -scaledSum : scaledSum;
+                            const roundedCents = (2n * magnitude + denominator) / (2n * denominator);
+                            newBalance = Math.sign(balanceWithInterest) * Number(`${roundedCents}e-2`);
+                        }
 
                         if (import.meta.env.DEV) {
                             console.log(`[InterestTicker] Accruing ${formatCurrency(interestAccrued)} on ${debt.name} (${diffDays} days)`);
