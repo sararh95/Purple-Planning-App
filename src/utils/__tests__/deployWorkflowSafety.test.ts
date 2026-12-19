@@ -73,6 +73,7 @@ const shellQuote = (value: string) => `'${value.replaceAll("'", "'\"'\"'")}'`;
 // Input to the jq stub represents only JSON decoding. The real guard still
 // selects the repository workflow, verifies the run and decides when to poll.
 const shellHarness = String.raw`
+unset SECONDS
 export GITHUB_API_URL=https://api.invalid
 export GITHUB_REPOSITORY=synthetic-owner/synthetic-repo
 export GITHUB_SHA=1111111111111111111111111111111111111111
@@ -153,7 +154,7 @@ jq() {
 sleep() {
     [[ "$1" =~ ^[0-9]+$ && "$1" -gt 0 ]] || exit 91
     mock_elapsed=$((mock_elapsed + $1))
-    (( mock_elapsed <= deadline )) || exit 92
+    (( mock_elapsed <= 1200 )) || exit 92
     SECONDS=$mock_elapsed
     poll=$((poll + 1))
     if [[ "$fixture" == pending-timeout ]]; then
