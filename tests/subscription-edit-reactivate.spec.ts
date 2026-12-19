@@ -211,6 +211,50 @@ const shortCancellation = { ...openCancellation, endDate: '2026-12-07' };
 const longCancellation = { ...openCancellation, endDate: '2026-12-12' };
 const closedCancellation = { ...openCancellation, endDate: today };
 
+test('MF-1 moving End Date twice and clearing it restores service on both moved dates', async ({ page, request }, info) => {
+    const id = 'moved-twice-poplar';
+    const name = 'Poplar Radio';
+    const path = `subscriptions/${id}`;
+    const lastEnd = '2026-12-25';
+    const store = await openSubscriptions(page, request, id, fixture(id, name, { inactivePeriods: [finishedPause] }));
+
+    await lifecycle(page, name, 'Cancel');
+    await beginEdit(page, name);
+    await expect(endDate(page)).toHaveValue(today);
+    await endDate(page).fill(later);
+    await savedEdit(page);
+    const firstMove = await store.get(path);
+    expect(firstMove.endDate).toBe(later);
+    expect(firstMove.inactivePeriods).toEqual([finishedPause, { startDate: later, reason: 'cancelled' }]);
+    expect(subscriptionStateOn(firstMove, today)).toBe('active');
+
+    await beginEdit(page, name);
+    await expect(endDate(page)).toHaveValue(later);
+    await endDate(page).fill(lastEnd);
+    await savedEdit(page);
+    const secondMove = await store.get(path);
+    expect(secondMove.endDate).toBe(lastEnd);
+    expect.soft(secondMove.inactivePeriods, 'the open cancellation follows the second End Date').toEqual([
+        finishedPause, { startDate: lastEnd, reason: 'cancelled' },
+    ]);
+    expect.soft(subscriptionStateOn(secondMove, later), 'service on the first moved date before clearing').toBe('active');
+    expect(subscriptionStateOn(secondMove, lastEnd)).toBe('cancelled');
+
+    await beginEdit(page, name);
+    await expect(endDate(page)).toHaveValue(lastEnd);
+    await endDate(page).fill('');
+    await savedEdit(page);
+    const cleared = await store.get(path);
+    expect(cleared.endDate).toBe('');
+    expect.soft(cleared.inactivePeriods, 'clearing keeps the unrelated pause and withdraws the moved cancellation').toEqual([finishedPause]);
+    expect.soft(subscriptionStateOn(cleared, later), 'service on December 20 after clearing').toBe('active');
+    expect.soft(subscriptionStateOn(cleared, lastEnd), 'service on December 25 after clearing').toBe('active');
+    await page.reload();
+    await activeControls(page, name);
+    await figures(page, '$25.00', '1');
+    if (info.errors.length === 0) await page.screenshot({ path: info.outputPath('cleared-after-two-moves.png') });
+});
+
 test('clearing End Date preserves pauses, unrelated future periods and closed history', async ({ page, request }) => {
     const cases = [
         { id: 'active-future', name: '1 Active with end', end: later, history: [unrelatedCancellation], want: [unrelatedCancellation], state: 'active' },
