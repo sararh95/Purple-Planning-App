@@ -38,19 +38,41 @@ export function subscriptionLifecyclePatch(sub: SubscriptionLike, action: Subscr
     return { endDate: action === 'cancel' ? date : sub.endDate || '', inactivePeriods: [...closed, { startDate: date, reason: action === 'pause' ? 'paused' : 'cancelled' }] };
 }
 
+/** Editing End Date adjusts the cancellation for that date and preserves other periods. */
+export function subscriptionEndDateEdit(
+    saved: Subscription, endDate: string | undefined, today: string
+): Pick<Subscription, 'endDate' | 'inactivePeriods'> {
+    const oldEnd = saved.endDate;
+    if (!oldEnd || endDate === oldEnd) return {};
+
+    const periods = saved.inactivePeriods || [];
+    const matchesEnd = (period: NonNullable<Subscription['inactivePeriods']>[number]) =>
+        period.reason === 'cancelled' && !period.endDate && period.startDate === oldEnd;
+
+    if (endDate) {
+        if (endDate <= oldEnd || subscriptionStateOn(saved, today) !== 'cancelled' || !periods.some(matchesEnd)) return {};
+        return { endDate, inactivePeriods: periods.map(period => matchesEnd(period) ? { ...period, startDate: endDate } : period) };
+    }
+
+    if (oldEnd > today) {
+        const remaining = periods.filter(period => !matchesEnd(period));
+        return remaining.length === periods.length ? { endDate: '' } : { endDate: '', inactivePeriods: remaining };
+    }
+
+    const history = periods.map(period => matchesEnd(period) ? { ...period, endDate: today } : period);
+    const coversOldEnd = history.some(period => period.reason === 'cancelled'
+        && period.startDate <= oldEnd && (!period.endDate || period.endDate >= today));
+    if (!coversOldEnd) history.push({ startDate: oldEnd, endDate: today, reason: 'cancelled' });
+    return { endDate: '', inactivePeriods: history };
+}
+
 /** True when the subscription has been cancelled and that date has passed. */
 export const isSubscriptionEnded = (
     sub: SubscriptionLike | null | undefined,
     todayStr: string
 ): boolean => subscriptionStateOn(sub, todayStr) === 'cancelled';
 
-/**
- * The subscriptions still costing money today.
- *
- * Use this for any figure a user acts on — a total, a forecast, Safe-to-Spend.
- * Use the raw list only where the intent is genuinely "everything on record",
- * such as the management list itself.
- */
+/** Active service today, used for weekly renewals, savings and cancellation advice. */
 export const activeSubscriptions = <T extends SubscriptionLike>(
     subs: readonly T[] | null | undefined,
     todayStr: string
@@ -64,10 +86,21 @@ export const monthlyCostOf = (sub: Pick<Subscription, 'cost' | 'frequency'> | nu
     return cost;
 };
 
-/** Monthly-equivalent total of everything still live today. */
+/** Monthly-equivalent total for active service today, rounded to cents. */
 export const activeMonthlyTotal = (
     subs: readonly Subscription[] | null | undefined,
     todayStr: string
 ): number => Math.round(
     activeSubscriptions(subs, todayStr).reduce((sum, s) => sum + monthlyCostOf(s), 0) * 100
 ) / 100;
+
+/** Monthly estimates also include a scheduled start with active service on its first day this month. */
+export const subscriptionThisMonth = (subs: readonly Subscription[] | null | undefined, today: string) => {
+    const month = today.slice(0, 7);
+    const eligible = (subs ?? []).filter(sub => {
+        const state = subscriptionStateOn(sub, today);
+        const start = sub.startDate;
+        return state === 'active' || (state === 'scheduled' && start?.slice(0, 7) === month && isSubscriptionActiveOn(sub, start));
+    });
+    return { monthlyTotal: eligible.reduce((sum, sub) => sum + monthlyCostOf(sub), 0), count: eligible.length };
+};

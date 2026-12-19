@@ -20,7 +20,7 @@ import {
 import { getCurrentMonthId, formatCurrency } from '../utils';
 import { formatDateForDisplay, getTodayLocalDateString, parseLocalDate } from '../utils/dateUtils';
 import { shiftMonth } from '../utils/monthShift';
-import { activeSubscriptions, isSubscriptionActiveOn, subscriptionStateOn, monthlyCostOf } from '../utils/subscriptionStatus';
+import { activeSubscriptions, isSubscriptionActiveOn, subscriptionStateOn, monthlyCostOf, subscriptionEndDateEdit, subscriptionThisMonth } from '../utils/subscriptionStatus';
 import { useFinance } from '../context/FinanceContext';
 import { Subscription } from '../types';
 import { getDaysUntilRenewal } from '../utils/subscriptionUtils';
@@ -43,7 +43,7 @@ const SubscriptionsScreen: React.FC = () => {
     const [pendingAction, setPendingAction] = useState<{ kind: 'cancel' | 'remove' | 'pause'; subscription: Subscription } | null>(null);
 
     // Edit Modal State
-    const [isEditModalOpen, setIsEditModalOpen] = useState(false);
+    const [openedSubscription, setOpenedSubscription] = useState<Subscription | null>(null);
     const [editingSubscription, setEditingSubscription] = useState<Subscription | null>(null);
 
     // Add Modal State
@@ -140,35 +140,39 @@ const SubscriptionsScreen: React.FC = () => {
     };
 
     const handleEdit = (sub: Subscription) => {
-        setEditingSubscription(sub);
-        setIsEditModalOpen(true);
+        setOpenedSubscription(sub);
+        setEditingSubscription({ ...sub });
+    };
+
+    const closeEdit = () => {
+        setOpenedSubscription(null);
+        setEditingSubscription(null);
     };
 
     const saveEdit = async (e: React.FormEvent) => {
         e.preventDefault();
-        if (editingSubscription) {
-            // A refused write changes nothing in Firestore, so the snapshot
-            // listener never fires: closing the editor here would leave the old
-            // values on screen under a "Subscription updated" toast. patchData
-            // has already reported the failure, so just keep the editor open.
+        if (!editingSubscription || !openedSubscription || savingRef.current) return;
+        savingRef.current = true;
+        setSaving(true);
+        try {
             const { name, cost, category, renewalDate, startDate, endDate, usage, frequency, renewalType, autoPayEnabled } = editingSubscription;
-            if (!await updateSubscription(editingSubscription.id, { name, cost, category, renewalDate, startDate, endDate, usage, frequency, renewalType, autoPayEnabled })) return;
-
-            setIsEditModalOpen(false);
-            setEditingSubscription(null);
+            const lifecyclePatch = subscriptionEndDateEdit(openedSubscription, endDate, getTodayLocalDateString());
+            const saved = await updateSubscription(editingSubscription.id,
+                { name, cost, category, renewalDate, startDate, endDate, usage, frequency, renewalType, autoPayEnabled },
+                { opened: openedSubscription, lifecyclePatch });
+            if (!saved) return;
+            closeEdit();
             toast.success('Subscription updated');
+        } finally {
+            savingRef.current = false;
+            setSaving(false);
         }
     };
 
     // Helper to normalize cost to monthly
     const getMonthlyCost = monthlyCostOf;
 
-    // Stats
-    //
-    // Every figure here counts only what is still LIVE. `endDate` used to be
-    // respected by the auto-log alone, so a cancelled subscription stayed in the
-    // monthly total, the annual projection and the "active" count forever — the
-    // page went on billing you, on paper, for things you had stopped paying for.
+    // Renewals, savings and cancellation advice use active service today.
     const todayStr = getTodayLocalDateString();
     const liveSubscriptions = useMemo(
         () => activeSubscriptions(subscriptions, todayStr),
@@ -179,10 +183,11 @@ const SubscriptionsScreen: React.FC = () => {
         [subscriptions, todayStr]
     );
 
-    const totalSpend = useMemo(() => liveSubscriptions.reduce((sum, s) => sum + getMonthlyCost(s), 0), [liveSubscriptions]);
-    // Annual is simply monthly * 12
+    // The three estimates also include eligible starts in today's month. The picker controls payment status.
+    const { monthlyTotal: totalSpend, count: activeCount } = useMemo(
+        () => subscriptionThisMonth(subscriptions, todayStr), [subscriptions, todayStr]
+    );
     const projAnnual = totalSpend * 12;
-    const activeCount = liveSubscriptions.length;
 
     const renewingThisWeek = useMemo(() => {
         return liveSubscriptions.filter(s => {
@@ -696,13 +701,13 @@ const SubscriptionsScreen: React.FC = () => {
 
             {/* Edit Modal */}
             {
-                isEditModalOpen && editingSubscription && (
+                editingSubscription && (
                     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
                         <div className="bg-[var(--color-background-surface)] rounded-3xl border border-[var(--color-surface-border)] p-6 w-full max-w-md shadow-2xl animate-in fade-in zoom-in duration-200">
                             <div className="flex justify-between items-center mb-6">
                                 <h3 className="text-xl font-black text-[var(--color-text-main)]">Edit Subscription</h3>
                                 <button
-                                    onClick={() => setIsEditModalOpen(false)}
+                                    disabled={saving} onClick={closeEdit}
                                     className="text-[var(--color-text-muted)] hover:text-[var(--color-text-main)] transition-colors"
                                 >
                                     <X size={20} />
@@ -754,9 +759,6 @@ const SubscriptionsScreen: React.FC = () => {
                                         <input
                                             type="date"
                                             value={editingSubscription.endDate || ''}
-                                            /* `|| ''` rather than `|| undefined`: clearing the field has to
-                                               reach Firestore, and an undefined value is stripped before it
-                                               gets there — see handleReactivate. */
                                             onChange={e => setEditingSubscription({ ...editingSubscription, endDate: e.target.value || '' })}
                                             className="w-full bg-[var(--color-background-light)] dark:bg-[var(--color-background-dark)] border border-[var(--color-surface-border)] rounded-xl px-4 py-3 text-[var(--color-text-main)] text-sm font-bold focus:outline-none focus:border-purple-500 transition-colors"
                                         />
@@ -814,7 +816,7 @@ const SubscriptionsScreen: React.FC = () => {
                                 <div className="flex gap-3 mt-6">
                                     <button
                                         type="button"
-                                        onClick={() => setIsEditModalOpen(false)}
+                                        disabled={saving} onClick={closeEdit}
                                         className="flex-1 py-3 rounded-xl border border-[var(--color-surface-border)] text-sm font-bold text-[var(--color-text-muted)] hover:text-[var(--color-text-main)] hover:bg-[var(--color-text-main)]/5 transition-colors"
                                     >
                                         Cancel

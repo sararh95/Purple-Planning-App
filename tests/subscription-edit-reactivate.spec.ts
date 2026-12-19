@@ -163,7 +163,8 @@ test('R5 moving a row cancellation moves its interval, and clearing the moved da
     await endDate(page).fill(later);
     await savedEdit(page);
     const moved = await store.get(path);
-    expect(moved).toMatchObject({ endDate: later, inactivePeriods: [{ startDate: later, reason: 'cancelled' }] });
+    expect(moved.endDate).toBe(later);
+    expect(moved.inactivePeriods).toEqual([{ startDate: later, reason: 'cancelled' }]);
     expect(subscriptionStateOn(moved, today)).toBe('active');
     expect(subscriptionStateOn(moved, '2026-12-19')).toBe('active');
     expect(subscriptionStateOn(moved, later)).toBe('cancelled');
@@ -204,6 +205,7 @@ for (const field of ['inactivePeriods', 'category'] as const) {
 }
 
 const unrelatedCancellation = { startDate: '2026-12-27', reason: 'cancelled' } as const;
+const separateOpenCancellation = { startDate: '2026-12-09', reason: 'cancelled' } as const;
 const finishedPause = { startDate: '2026-12-02', endDate: '2026-12-03', reason: 'paused' } as const;
 const shortCancellation = { ...openCancellation, endDate: '2026-12-07' };
 const longCancellation = { ...openCancellation, endDate: '2026-12-12' };
@@ -218,6 +220,7 @@ test('clearing End Date preserves pauses, unrelated future periods and closed hi
         { id: 'cancelled-overlap', name: '5 Closed cancellation spans today', end: oldEnd, history: [longCancellation], want: [longCancellation], state: 'cancelled' },
         { id: 'cancelled-short', name: '6 Closed cancellation ends early', end: oldEnd, history: [shortCancellation], want: [shortCancellation, closedCancellation], state: 'active' },
         { id: 'scheduled-clear', name: '7 Future first payment', end: oldEnd, start: later, history: [openCancellation], want: [closedCancellation], state: 'scheduled' },
+        { id: 'cancelled-separate', name: '8 Separate ongoing cancellation', end: oldEnd, history: [openCancellation, separateOpenCancellation], want: [closedCancellation, separateOpenCancellation], state: 'cancelled' },
     ] as const;
     const records = cases.map(item => fixture(item.id, item.name, {
         endDate: item.end, inactivePeriods: [...item.history], ...('start' in item ? { startDate: item.start } : {}),
@@ -229,7 +232,8 @@ test('clearing End Date preserves pauses, unrelated future periods and closed hi
             await endDate(page).fill('');
             await savedEdit(page);
             const saved = await store.get(`subscriptions/${item.id}`);
-            expect(saved).toMatchObject({ endDate: '', inactivePeriods: item.want });
+            expect(saved.endDate).toBe('');
+            expect(saved.inactivePeriods).toEqual(item.want);
             expect(subscriptionStateOn(saved, today)).toBe(item.state);
             if (item.want.some(period => period.startDate === unrelatedCancellation.startDate)) {
                 expect(subscriptionStateOn(saved, unrelatedCancellation.startDate)).toBe('cancelled');
