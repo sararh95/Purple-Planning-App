@@ -73,6 +73,7 @@ const shellQuote = (value: string) => `'${value.replaceAll("'", "'\"'\"'")}'`;
 // Input to the jq stub represents only JSON decoding. The real guard still
 // selects the repository workflow, verifies the run and decides when to poll.
 const shellHarness = String.raw`
+unset SECONDS
 export GITHUB_API_URL=https://api.invalid
 export GITHUB_REPOSITORY=synthetic-owner/synthetic-repo
 export GITHUB_SHA=1111111111111111111111111111111111111111
