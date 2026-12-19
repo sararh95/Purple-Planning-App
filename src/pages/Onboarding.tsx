@@ -18,6 +18,8 @@ const correctionLabels: Record<CorrectionField, string> = {
 
 const accountKind = (type: Account['type']) => isLiabilityType(type) ? 'card' : 'account';
 
+type OnboardingAccount = Account & { originalName: string };
+
 const Onboarding: React.FC = () => {
     const navigate = useNavigate();
     const { user } = useAuth();
@@ -27,8 +29,9 @@ const Onboarding: React.FC = () => {
 
     // State
     const [name, setName] = useState('');
-    const [accounts, setAccounts] = useState<Account[]>([]);
+    const [accounts, setAccounts] = useState<OnboardingAccount[]>([]);
     const [newAccount, setNewAccount] = useState({ name: '', type: 'checking', balance: '', apr: '', limit: '' });
+    const [balanceHasBadInput, setBalanceHasBadInput] = useState(false);
     const [accountProblem, setAccountProblem] = useState('');
     const [selectedGoal, setSelectedGoal] = useState<string | null>(null);
     const [goalId] = useState(() => crypto.randomUUID());
@@ -36,9 +39,10 @@ const Onboarding: React.FC = () => {
     // Handlers
     const addFormAccount = (accountName: string) => {
         const type = newAccount.type as Account['type'];
-        const account: Account = {
+        const account: OnboardingAccount = {
             id: Date.now().toString(),
             name: accountName,
+            originalName: accountName,
             type: type,
             balance: parseFloat(newAccount.balance),
             icon: type === 'credit_card' ? 'credit_card' : type === 'savings' ? 'savings' : 'account_balance',
@@ -49,6 +53,7 @@ const Onboarding: React.FC = () => {
 
         setAccounts(previous => [...previous, account]);
         setNewAccount({ name: '', type: 'checking', balance: '', apr: '', limit: '' });
+        setBalanceHasBadInput(false);
     };
 
     const handleAddAccount = () => {
@@ -108,12 +113,12 @@ const Onboarding: React.FC = () => {
             failureMessage = 'We could not finish setup.';
 
             // BL-O127: cards go to the Debt Manager. Keep results in form order.
-            const results = await Promise.all(accounts.map(async (account): Promise<SaveFailure & { ok: boolean }> => {
+            const results = await Promise.all(accounts.map(async ({ originalName, ...account }): Promise<SaveFailure & { ok: boolean }> => {
                 const kind = accountKind(account.type);
                 const card = kind === 'card' ? buildCardPayload(account) : null;
                 const ok = card ? await addDebt(card) : await addAccount(account);
                 const reason = ok ? null : saveFailureReason(kind, card ?? account);
-                return { label: account.name, id: account.id, kind, ok, ...reason };
+                return { label: account.name || originalName, id: account.id, kind, ok, ...reason };
             }));
 
             // 3. Create Goal based on selection
@@ -172,6 +177,10 @@ const Onboarding: React.FC = () => {
     const nextStep = () => setStep(prev => Math.min(prev + 1, totalSteps));
 
     const continueFromAccounts = () => {
+        if (balanceHasBadInput) {
+            setAccountProblem('Enter the balance as a number, or clear the boxes.');
+            return;
+        }
         const decision = typedAccountStep(newAccount);
         if (decision.action === 'refuse') {
             setAccountProblem(decision.message);
@@ -287,10 +296,15 @@ const Onboarding: React.FC = () => {
                                 </div>
                                 <div className="">
                                     <label className="text-xs font-bold uppercase text-[var(--color-text-muted)] mb-1 block">Balance</label>
+                                    {/* An unfinished number can leave the DOM value unchanged, so track validity on input. */}
                                     <input
                                         type="number"
                                         placeholder="0.00"
                                         value={newAccount.balance}
+                                        onInput={e => {
+                                            setBalanceHasBadInput(e.currentTarget.validity.badInput);
+                                            setAccountProblem('');
+                                        }}
                                         onChange={e => changeAccountForm('balance', e.target.value)}
                                         className="w-full bg-[var(--color-background-surface)] rounded-lg px-4 py-2 text-sm font-bold border border-[var(--color-surface-border)] outline-none focus:border-primary text-[var(--color-text-main)]"
                                     />
