@@ -119,6 +119,8 @@ export const analyzeDebtRisk = (debtRate: number, investmentReturn: number): { s
  * ------------------------------------------------------------------
  */
 
+type UnfinishedReason = 'above-plans' | 'no-payment' | 'below-interest' | 'unchanged-balance' | 'remaining-balance';
+
 export interface SimulationResult {
     payoffMonths: number;
     totalInterest: number;
@@ -130,6 +132,9 @@ export interface SimulationResult {
         totalInterestPaid: number;
         debtBreakdown: { id: string; balance: number }[];
     }[];
+    excluded: { id: string; name: string; reason: 'deferred' }[];
+    growing: string[];
+    unfinished: { id: string; name: string; reason: UnfinishedReason }[];
 }
 
 /** A plan as the collection-group subscription hands it over. */
@@ -207,6 +212,28 @@ export const bnplDemandForMonth = (
     return demand;
 };
 
+const isDeferredStudentLoan = (debt: Debt): boolean => {
+    const status = debt.studentLoanDetails?.status;
+    return debt.type === 'student_loan' && (status === 'in_school' || status === 'grace');
+};
+
+/** Future coverage in cents, with the same monthly rounding as scheduled demand. */
+const bnplCoverageAfterMonth = (plans: readonly SimBnplPlan[], debtId: string, monthKey: string): number => {
+    const scheduled = new Map<string, number>();
+    for (const plan of plans) {
+        if (plan?.debtId !== debtId || !Array.isArray(plan.installments)) continue;
+        for (const installment of plan.installments) {
+            if (installment?.status !== 'pending') continue;
+            const due = String(installment.dueDate ?? '');
+            if (!/^\d{4}-(0[1-9]|1[0-2])-\d{2}$/.test(due)) continue;
+            const dueMonth = due.slice(0, 7);
+            if (dueMonth <= monthKey) continue;
+            scheduled.set(dueMonth, (scheduled.get(dueMonth) ?? 0) + (installment.amount || 0));
+        }
+    }
+    return [...scheduled.values()].reduce((cents, amount) => cents + Math.round(amount * 100), 0);
+};
+
 /**
  * Run a full burn-down simulation on the debts
  * @param debts List of debts
@@ -231,15 +258,21 @@ export const calculatePayoffSummary = (
     useTargets = false
 ): SimulationResult => {
     if (debts.length === 0) {
-        return { payoffMonths: 0, totalInterest: 0, debtFreeDate: new Date(), timeSeries: [] };
+        return {
+            payoffMonths: 0, totalInterest: 0, debtFreeDate: new Date(), timeSeries: [],
+            excluded: [], growing: [], unfinished: [],
+        };
     }
 
     // 1. Initialize Simulation State
-    // Deep copy debts to avoid mutation
-    let simDebts = debts.filter(d => d.balance > 0).map(d => ({
+    const positiveDebts = debts.filter(debt => debt.balance > 0);
+    const excluded: SimulationResult['excluded'] = positiveDebts.filter(isDeferredStudentLoan)
+        .map(({ id, name }) => ({ id, name, reason: 'deferred' }));
+    const simDebts = positiveDebts.filter(debt => !isDeferredStudentLoan(debt)).map(d => ({
         ...d,
         currentBalance: d.balance,
-        totalInterestAccrued: 0
+        totalInterestAccrued: 0,
+        receivedPayment: false,
     }));
 
     const startDate = new Date();
@@ -261,8 +294,7 @@ export const calculatePayoffSummary = (
         month++;
         // BL-O57: setMonth OVERFLOWS rather than clamping — from Jan 31,
         // setMonth(+1) gives Mar 3, not Feb 28. Run the simulation on the
-        // 29th-31st and whole months were skipped, which also drives the
-        // student-loan deferment wake-up below and the chart's x-axis.
+        // 29th-31st and whole months were skipped in the schedule and chart.
         const currentSimDate = parseLocalDate(
             addMonths(formatLocalDateString(startDate), month)
         );
@@ -287,10 +319,8 @@ export const calculatePayoffSummary = (
 
             // 2. Determine Required Minimum
             let requiredMin = debtSchedule({ ...debt, studentLoanDetails: undefined, targetPayment: useTargets ? debt.targetPayment : 0 }, formatLocalDateString(currentSimDate).slice(0, 7)).reduce((sum, due) => sum + due.amount, 0);
-            let isDeferred = false;
             // Spec E1: a BNPL provider pays its SCHEDULE, not a level monthly
-            // figure. Tracked separately because a scheduled $0 month is a real
-            // answer and must not reach the missing-data fallback below.
+            // figure. A scheduled $0 month is a real answer.
 
             if (debt.type === 'bnpl' && bnplPlans.length > 0) {
                 const monthKey = formatLocalDateString(currentSimDate).slice(0, 7);
@@ -304,42 +334,12 @@ export const calculatePayoffSummary = (
                     month === 1
                 );
                 requiredMin = demand.due;
-
-
             }
-
-            // Handle Student Loan Deferment & Factory-Reset
-            if (debt.type === 'student_loan' && debt.studentLoanDetails) {
-                const details = debt.studentLoanDetails;
-
-                // Check if currently deferred
-                if (details.status === 'in_school' || details.status === 'grace') {
-                    isDeferred = true;
-
-                    // CHECK FOR GRADUATION (Simulated Wake-up)
-                    if (details.graduationDate) {
-                        // BL-O58: a dead `const gradDate = new Date(details.graduationDate)`
-                        // sat here — a UTC parse, unused, right beside the hand-rolled
-                        // local parse that replaced it. Both are gone: `parseLocalDate`
-                        // (already imported by this file) does exactly the same thing,
-                        // and one rule beats two.
-                        const localGradDate = parseLocalDate(details.graduationDate);
-
-                        if (currentSimDate >= localGradDate) {
-                            isDeferred = false; // WAKE UP!
-                        }
-                    }
-                }
-            }
-
-            if (isDeferred) {
-                requiredMin = 0;
-            }
-
 
             // Pay Minimum (capped at balance)
             const payment = Math.min(requiredMin, debt.currentBalance);
             debt.currentBalance -= payment;
+            debt.receivedPayment ||= payment > 0;
             monthlyMinTotal += payment;
         });
 
@@ -371,6 +371,7 @@ export const calculatePayoffSummary = (
                 if (availableSurplus <= 0) break;
                 const payment = Math.min(availableSurplus, target.currentBalance);
                 target.currentBalance -= payment;
+                target.receivedPayment ||= payment > 0;
                 availableSurplus -= payment;
             }
         }
@@ -391,12 +392,40 @@ export const calculatePayoffSummary = (
     }
 
     const debtFreeDate = parseLocalDate(addMonths(formatLocalDateString(startDate), month));
+    const growing: SimulationResult['growing'] = [];
+    const unfinished: SimulationResult['unfinished'] = [];
+    const finalMonth = formatLocalDateString(debtFreeDate).slice(0, 7);
+    for (const debt of simDebts.filter(debt => debt.currentBalance > 0.01)) {
+        const endingCents = Math.round(debt.currentBalance * 100);
+        const startingCents = Math.round(debt.balance * 100);
+        const grew = endingCents > startingCents;
+        if (grew) growing.push(debt.id);
+
+        let reason: UnfinishedReason;
+        if (debt.type === 'bnpl' && bnplPlans.length > 0) {
+            const futureCents = bnplCoverageAfterMonth(bnplPlans, debt.id, finalMonth);
+            reason = endingCents > futureCents ? 'above-plans' : 'remaining-balance';
+        } else if (!debt.receivedPayment) {
+            reason = 'no-payment';
+        } else if (grew) {
+            reason = 'below-interest';
+        } else if (endingCents === startingCents) {
+            reason = 'unchanged-balance';
+        } else {
+            reason = 'remaining-balance';
+        }
+        unfinished.push({ id: debt.id, name: debt.name, reason });
+    }
 
     return {
         payoffMonths: month,
         totalInterest: cumulativeInterest,
-        debtFreeDate: simDebts.every(d => d.currentBalance <= 0.01) ? debtFreeDate : null,
-        timeSeries
+        debtFreeDate: (simDebts.length > 0 || excluded.length === 0)
+            && simDebts.every(d => d.currentBalance <= 0.01) ? debtFreeDate : null,
+        timeSeries,
+        excluded,
+        growing,
+        unfinished,
     };
 };
 

@@ -42,9 +42,10 @@ describe('capped simulator explanation', () => {
         ];
         try {
             const html = renderToStaticMarkup(<DebtSimulator initialPlan={{ strategy: 'hybrid', extraPayment: 0, oneTimePayment: 0 }} />);
-            expect(html.indexOf('Alpha marker')).toBeLessThan(html.indexOf('Bravo marker'));
-            expect(html.indexOf('Bravo marker')).toBeLessThan(html.indexOf('Charlie marker'));
-            expect(html).not.toContain('Credit marker');
+            const attackPlan = html.split('Attack Plan')[1];
+            expect(attackPlan.indexOf('Alpha marker')).toBeLessThan(attackPlan.indexOf('Bravo marker'));
+            expect(attackPlan.indexOf('Bravo marker')).toBeLessThan(attackPlan.indexOf('Charlie marker'));
+            expect(attackPlan).not.toContain('Credit marker');
         } finally { finance.debts = previous; }
     });
     it('reports the forecast limit without claiming interest grows on a zero-interest loan', () => {
