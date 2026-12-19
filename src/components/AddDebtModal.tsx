@@ -903,7 +903,7 @@ const AddDebtModal: React.FC<AddDebtModalProps> = ({ isOpen, onClose, editingDeb
                                     <input
                                         type="number"
                                         value={planApr}
-                                        onChange={(e) => handlePlanTermChange('planApr', e.target.value, e.target.validity.badInput)}
+                                        onInput={(e) => handlePlanTermChange('planApr', e.currentTarget.value, e.currentTarget.validity.badInput)}
                                         placeholder="0"
                                         min="0"
                                         max="100"
