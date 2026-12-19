@@ -35,7 +35,9 @@ test('a capped zero-interest simulator explains its limit through reload', async
     await data.set('settings/preferences', { onboardingCompleted: true, payoffPlan: { strategy: 'avalanche', extraPayment: 0, oneTimePayment: 0 } });
     await page.goto('/#/debt');
     for (let attempt = 0; attempt < 2; attempt++) {
-        await expect(page.getByText('Beyond forecast limit', { exact: true })).toBeVisible();
+        await expect(page.getByRole('region', { name: 'Minimum payments only', exact: true }).getByText('Synthetic slow loan still has a balance after 600 months.', { exact: true })).toBeVisible();
+        await expect(page.getByRole('region', { name: 'This plan', exact: true }).getByText('Synthetic slow loan still has a balance after 600 months.', { exact: true })).toBeVisible();
+        await expect(page.getByText('Beyond forecast limit', { exact: true })).toHaveCount(0);
         await expect(page.getByText('Savings unavailable', { exact: true })).toBeVisible();
         await expect(page.getByText('Simplified monthly-interest estimate.', { exact: false })).toBeVisible();
         await expect(page.getByText('interest grows faster', { exact: false })).toHaveCount(0);
