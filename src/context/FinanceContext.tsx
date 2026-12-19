@@ -91,7 +91,10 @@ interface FinanceContextType extends FinanceState {
     // Both of these return patchData's boolean. Declaring them void meant no
     // consumer outside the provider could apply the contract — a caller writing
     // `if (!await updateSubscription(...))` got an always-true branch.
-    updateSubscription: (id: string, updates: Partial<Subscription>) => Promise<boolean>;
+    updateSubscription: (id: string, updates: Partial<Subscription>, edit?: {
+        opened: Subscription;
+        lifecyclePatch: Pick<Subscription, 'endDate' | 'inactivePeriods'>;
+    }) => Promise<boolean>;
     deleteSubscription: (id: string) => Promise<boolean>;
     addDebt: (debt: Debt) => Promise<boolean>;
     updateDebt: (id: string, updates: Partial<Debt>) => Promise<boolean>;
@@ -974,17 +977,31 @@ const FinanceSession: React.FC<{ children: ReactNode }> = ({ children }) => {
 
     const addSubscription = (sub: Subscription) => saveData('subscriptions', sub);
 
-    const updateSubscription = (id: string, updates: Partial<Subscription>): Promise<boolean> => {
+    const updateSubscription: FinanceContextType['updateSubscription'] = (id, updates, edit) => {
         const scheduleKeys = ['renewalDate', 'frequency', 'cost', 'startDate', 'endDate'] as const;
-        if (!scheduleKeys.some(key => Object.hasOwn(updates, key))) return patchData('subscriptions', id, updates);
+        if (!edit && !scheduleKeys.some(key => Object.hasOwn(updates, key))) return patchData('subscriptions', id, updates);
         if (!user) return Promise.resolve(false);
         // Save the old schedule and the edit together; a stale form cannot erase history.
         return commitWrite(runTransaction(db, async tx => {
             const ref = doc(db, 'users', user.uid, 'subscriptions', id);
             const snapshot = await tx.get(ref);
-            if (!snapshot.exists()) throw new Error('Subscription no longer exists.');
-            const current = { ...snapshot.data(), id } as Subscription;
-            const patch = subscriptionSchema.partial().parse(updates);
+            const current = snapshot.exists() ? { ...snapshot.data(), id } as Subscription : null;
+            if (edit) {
+                // Compare values on every transaction attempt. Firestore reads return new arrays and maps.
+                const sameValue = (opened: unknown, stored: unknown): boolean => {
+                    if (Object.is(opened, stored)) return true;
+                    if (!opened || !stored || typeof opened !== 'object' || typeof stored !== 'object'
+                        || Array.isArray(opened) !== Array.isArray(stored)) return false;
+                    const entries = Object.entries(opened);
+                    return entries.length === Object.keys(stored).length && entries.every(([key, value]) =>
+                        Object.hasOwn(stored, key) && sameValue(value, (stored as Record<string, unknown>)[key]));
+                };
+                if (!current || !sameValue(edit.opened, current)) {
+                    throw new Error('This subscription changed while you were editing, so reopen Edit and try again.');
+                }
+            }
+            if (!current) throw new Error('Subscription no longer exists.');
+            const patch = subscriptionSchema.partial().parse({ ...updates, ...edit?.lifecyclePatch });
             if (scheduleKeys.some(key => Object.hasOwn(patch, key) && patch[key] !== current[key])) {
                 let effectiveUntil = getTodayLocalDateString();
                 // Never change an already-settled future bill either. Keep the old

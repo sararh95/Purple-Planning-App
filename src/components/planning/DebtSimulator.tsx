@@ -5,10 +5,11 @@ import {
     calculatePayoffSummary,
     sortDebtsByStrategy,
     Strategy,
+    type SimulationResult,
     formatPayoffTime
 } from '../../utils/debtCalculations';
 import PayoffComparisonChart, { ComparisonDataPoint } from './PayoffComparisonChart';
-import { TrendingDown, ArrowUp, Calendar, DollarSign, Target, Plus, Download } from 'lucide-react';
+import { TrendingDown, ArrowUp, Calendar, DollarSign, Target } from 'lucide-react';
 import { formatCurrency } from '../../utils';
 import { parseLocalDate } from '../../utils/dateUtils';
 
@@ -32,6 +33,33 @@ interface DebtSimulatorProps {
     /** Reports the current inputs upward so the header's Save Plan can store them. */
     onPlanChange?: (plan: PayoffPlanInputs) => void;
 }
+
+const payoffDate = (date: Date) => date.toLocaleDateString('en-US', { month: 'short', year: 'numeric' });
+
+const unpaidReasons = {
+    'above-plans': 'its balance is above its plans',
+    'no-payment': 'no payment reaches it',
+    'below-interest': 'its minimum is below its interest',
+};
+
+const describeUnfinished = ({ name, reason }: SimulationResult['unfinished'][number]) => {
+    if (reason === 'unchanged-balance') return `${name}'s balance is unchanged after 600 months.`;
+    if (reason === 'remaining-balance') return `${name} still has a balance after 600 months.`;
+    return `${name} remains unpaid because ${unpaidReasons[reason]}.`;
+};
+
+const ForecastStatus = ({ label, result }: { label: string; result: SimulationResult }) => (
+    <section aria-label={label} className="space-y-1">
+        <p className="text-sm font-bold text-purple-950 dark:text-white">{label}</p>
+        {result.debtFreeDate ? (
+            <p className="text-xl font-black text-purple-950 dark:text-white">{payoffDate(result.debtFreeDate)}</p>
+        ) : (
+            <ul className="space-y-1 text-sm text-[var(--color-text-muted)]">
+                {result.unfinished.map(debt => <li key={debt.id}>{describeUnfinished(debt)}</li>)}
+            </ul>
+        )}
+    </section>
+);
 
 const DebtSimulator: React.FC<DebtSimulatorProps> = ({ sharedStrategy, onStrategyChange, initialPlan, onPlanChange }) => {
     const { debts, projectedSafeToSpend, allBNPLPlans } = useFinance();
@@ -60,80 +88,74 @@ const DebtSimulator: React.FC<DebtSimulatorProps> = ({ sharedStrategy, onStrateg
     }, [strategy, extraPayment, oneTimePayment, onPlanChange]);
 
     // Calculations
-    const { baseline, accelerated, comparisonData, payOrder } = useMemo(() => {
-        // Spec E1: passing the plans switches every BNPL provider from a flat
-        // `minPayment` — a figure that only ever meant "due before the end of
-        // THIS calendar month" — to its real dated schedule. Without them a plan
-        // starting next month reported a $0 minimum and the simulator's
-        // missing-data guard invented $50/mo in its place.
-        // 1. Baseline: Minimum Payments Only
+    const { baseline, accelerated, comparisonData, payOrder, baselineTruncated, sameScope } = useMemo(() => {
         const baselineResult = calculatePayoffSummary(debts, 0, strategy, 0, allBNPLPlans);
-
-        // 2. Accelerated: Minimums + Extra + One-Time
         const acceleratedResult = calculatePayoffSummary(debts, extraPayment, strategy, oneTimePayment, allBNPLPlans, true);
 
-        // 3. Merge Data for Chart
-        const maxMonths = Math.max(baselineResult.timeSeries.length, acceleratedResult.timeSeries.length);
-        const data: ComparisonDataPoint[] = [];
+        const baselineChartEnd = acceleratedResult.debtFreeDate ? acceleratedResult.payoffMonths : 120;
+        const baselineSeries = baselineResult.timeSeries.slice(0, baselineChartEnd + 1);
+        const acceleratedSeries = acceleratedResult.timeSeries;
+        const chartDates = baselineSeries.length > acceleratedSeries.length ? baselineSeries : acceleratedSeries;
+        const data: ComparisonDataPoint[] = chartDates.map(({ month, date }, index) => ({
+            month,
+            date,
+            label: parseLocalDate(date).toLocaleDateString('en-US', { month: 'short', year: '2-digit' }),
+            baselineBalance: baselineSeries[index]?.totalBalance,
+            acceleratedBalance: acceleratedSeries[index]?.totalBalance,
+        }));
 
-        // Optimization: Don't map every single month if list is huge (e.g. 30 years), 
-        // but for now < 360 points is fine for Recharts.
-        for (let i = 0; i < maxMonths; i++) {
-            const bl = baselineResult.timeSeries[i];
-            const acc = acceleratedResult.timeSeries[i];
-            const dateStr = (bl || acc)?.date || '';
-            const label = parseLocalDate(dateStr).toLocaleDateString('en-US', { month: 'short', year: '2-digit' });
-
-            data.push({
-                month: i,
-                date: dateStr,
-                label,
-                baselineBalance: bl ? bl.totalBalance : 0,
-                acceleratedBalance: acc ? acc.totalBalance : 0
-            });
-        }
-
-        // 4. Pay Order List
-        const sortedDebts = sortDebtsByStrategy(debts.filter(debt => debt.balance > 0), strategy);
+        const included = new Set(acceleratedSeries[0]?.debtBreakdown.map(debt => debt.id));
+        const baselineDebts = baselineResult.timeSeries[0]?.debtBreakdown ?? [];
 
         return {
             baseline: baselineResult,
             accelerated: acceleratedResult,
             comparisonData: data,
-            payOrder: sortedDebts
+            payOrder: sortDebtsByStrategy(debts.filter(debt => included.has(debt.id)), strategy),
+            baselineTruncated: baselineSeries.length < baselineResult.timeSeries.length,
+            sameScope: included.size > 0 && included.size === baselineDebts.length
+                && baselineDebts.every(debt => included.has(debt.id)),
         };
     }, [debts, extraPayment, oneTimePayment, strategy, allBNPLPlans]);
 
-    // Derived Stats
-    /**
-     * BL-O130. `calculatePayoffSummary` stops at a 600-month cap and reports
-     * `debtFreeDate: null` when the debt never clears — which is what happens
-     * whenever the minimum payment is below the monthly interest, so the balance
-     * never falls. Both figures below were differences against that capped run,
-     * and neither guarded the null.
-     *
-     * Seen live on a $2,000 card at 19.99% with a $25 minimum ($33.32/mo of
-     * interest): "49 years, 7 months sooner" and "INTEREST SAVED $10,091,441.04"
-     * — 50 years of compounding on a balance that never moves, presented as a
-     * win. The Debt Free Date card next to it already said "Never".
-     *
-     * A comparison against a run that never finishes is not a saving, so it is
-     * not shown as one. The card says what is actually wrong instead.
-     */
-    const baselineCompletes = baseline.debtFreeDate !== null && accelerated.debtFreeDate !== null;
-    const monthsSaved = baselineCompletes ? Math.max(0, baseline.payoffMonths - accelerated.payoffMonths) : 0;
-    const interestSaved = baselineCompletes ? Math.max(0, baseline.totalInterest - accelerated.totalInterest) : 0;
+    // BL-O130. Compare interest and dates only for completed forecasts on the same debts.
+    const canCompare = sameScope && baseline.debtFreeDate !== null && accelerated.debtFreeDate !== null;
+    const monthsSaved = canCompare ? Math.max(0, baseline.payoffMonths - accelerated.payoffMonths) : 0;
+    const interestSaved = canCompare ? Math.max(0, baseline.totalInterest - accelerated.totalInterest) : 0;
+    const hasExclusions = accelerated.excluded.length > 0;
+    const heading = hasExclusions ? 'Payoff Date for Debts in This Forecast' : 'Debt Free Date';
+    const exclusionNotes = hasExclusions && (
+        <ul className="space-y-1 text-sm text-[var(--color-text-muted)]">
+            {accelerated.excluded.map(({ id, name }) => (
+                <li key={id}>{name} is left out of this forecast because it is in school or in grace.</li>
+            ))}
+        </ul>
+    );
 
-    if (debts.length === 0) {
+    if (payOrder.length === 0) {
+        if (hasExclusions) {
+            return (
+                <div className="flex flex-col gap-2 rounded-2xl bg-[var(--color-background-surface)] p-6 border border-purple-100 dark:border-white/10">
+                    <h2 className="text-primary/60 dark:text-white/60 text-xs font-bold uppercase tracking-wider">{heading}</h2>
+                    <p className="text-xl font-black text-purple-950 dark:text-white">No payoff date for these debts.</p>
+                    {exclusionNotes}
+                </div>
+            );
+        }
+        const noDebts = debts.length === 0;
         return (
             <div className="flex flex-col items-center justify-center p-12 text-center h-full bg-white dark:bg-surface-dark rounded-3xl border border-gray-200 dark:border-white/10">
                 <div className="bg-green-100 dark:bg-green-900/30 text-green-600 dark:text-green-400 p-6 rounded-full mb-6">
                     <Target size={48} />
                 </div>
-                <h2 className="text-2xl font-bold text-gray-900 dark:text-white mb-2">You are Debt Free!</h2>
-                <p className="text-gray-500 dark:text-gray-400 max-w-md">
-                    You have no debts to simulate. Enjoy your financial freedom or focus on your Savings Goals in the Dashboard.
-                </p>
+                <h2 className="text-2xl font-bold text-gray-900 dark:text-white mb-2">
+                    {noDebts ? 'You are Debt Free!' : 'You have no balances to pay off.'}
+                </h2>
+                {noDebts && (
+                    <p className="text-gray-500 dark:text-gray-400 max-w-md">
+                        You have no debts to simulate. Enjoy your financial freedom or focus on your Savings Goals in the Dashboard.
+                    </p>
+                )}
             </div>
         );
     }
@@ -150,22 +172,24 @@ const DebtSimulator: React.FC<DebtSimulatorProps> = ({ sharedStrategy, onStrateg
                         <Calendar size={60} className="text-primary" />
                     </div>
                     <p className="text-primary/60 dark:text-white/60 text-xs font-bold uppercase tracking-wider">
-                        Debt Free Date
+                        {heading}
                     </p>
-                    <div className="flex items-baseline gap-3 relative z-10">
-                        {accelerated.debtFreeDate ? (
+                    {canCompare && accelerated.debtFreeDate && baseline.debtFreeDate ? (
+                        <div className="flex flex-wrap items-baseline gap-3 relative z-10">
                             <p className="text-purple-950 dark:text-white text-3xl font-black">
-                                {accelerated.debtFreeDate.toLocaleDateString('en-US', { month: 'short', year: 'numeric' })}
+                                {payoffDate(accelerated.debtFreeDate)}
                             </p>
-                        ) : (
-                            <p className="text-purple-950 dark:text-white text-2xl font-black">Beyond forecast limit</p>
-                        )}
-                        {baseline.debtFreeDate && (
                             <p className="text-purple-300 dark:text-white/30 line-through text-xs font-bold">
-                                {baseline.debtFreeDate.toLocaleDateString('en-US', { month: 'short', year: 'numeric' })}
+                                {payoffDate(baseline.debtFreeDate)}
                             </p>
-                        )}
-                    </div>
+                        </div>
+                    ) : (
+                        <div className="space-y-3 relative z-10">
+                            <ForecastStatus label="This plan" result={accelerated} />
+                            <ForecastStatus label="Minimum payments only" result={baseline} />
+                        </div>
+                    )}
+                    {exclusionNotes}
                     {monthsSaved > 0 && (
                         <div className="flex items-center gap-1 text-emerald-600 dark:text-emerald-400 text-xs font-bold bg-emerald-100 dark:bg-emerald-500/10 w-fit px-2 py-1 rounded-lg mt-1 border border-emerald-200 dark:border-emerald-500/20">
                             <TrendingDown size={14} />
@@ -179,12 +203,10 @@ const DebtSimulator: React.FC<DebtSimulatorProps> = ({ sharedStrategy, onStrateg
                     <div className="absolute right-0 top-0 p-4 opacity-10 group-hover:opacity-20 transition-opacity">
                         <DollarSign size={60} className="text-emerald-500" />
                     </div>
-                    {/* BL-O130. With no baseline to compare against, this card says
-                        what the situation actually is rather than a made-up saving. */}
-                    <p className={`text-xs font-bold uppercase tracking-wider ${baselineCompletes ? 'text-emerald-600/60 dark:text-emerald-400/60' : 'text-amber-600/80 dark:text-amber-400/80'}`}>
-                        {baselineCompletes ? 'Interest Saved' : 'Savings unavailable'}
+                    <p className={`text-xs font-bold uppercase tracking-wider ${canCompare ? 'text-emerald-600/60 dark:text-emerald-400/60' : 'text-amber-600/80 dark:text-amber-400/80'}`}>
+                        {canCompare ? 'Interest Saved' : 'Savings unavailable'}
                     </p>
-                    {baselineCompletes ? (
+                    {canCompare && (
                         <>
                             <div className="flex items-baseline gap-3 relative z-10">
                                 <p className="text-purple-950 dark:text-white text-3xl font-black">
@@ -194,17 +216,6 @@ const DebtSimulator: React.FC<DebtSimulatorProps> = ({ sharedStrategy, onStrateg
                             <div className="flex items-center gap-1 text-emerald-600 dark:text-emerald-400 text-xs font-bold bg-emerald-100 dark:bg-emerald-500/10 w-fit px-2 py-1 rounded-lg mt-1 border border-emerald-200 dark:border-emerald-500/20">
                                 <ArrowUp size={14} />
                                 Keeps money in your pocket
-                            </div>
-                        </>
-                    ) : (
-                        <>
-                            <p className="text-purple-950 dark:text-white text-base font-bold relative z-10 leading-snug">
-                                {accelerated.debtFreeDate
-                                    ? 'Minimum payments do not clear the balance within the 600-month forecast. This plan does, but a complete savings comparison is unavailable.'
-                                    : 'This plan does not clear the balance within the 600-month forecast. Review the payment amount and rate.'}
-                            </p>
-                            <div className="flex items-center gap-1 text-amber-700 dark:text-amber-400 text-xs font-bold bg-amber-100 dark:bg-amber-500/10 w-fit px-2 py-1 rounded-lg mt-1 border border-amber-200 dark:border-amber-500/20">
-                                Check the minimum payment on your statement
                             </div>
                         </>
                     )}
@@ -293,6 +304,13 @@ const DebtSimulator: React.FC<DebtSimulatorProps> = ({ sharedStrategy, onStrateg
             {/* Chart Section */}
             <div className="flex-1 bg-[var(--color-background-surface)] rounded-3xl p-6 border border-purple-100 dark:border-white/10 shadow-sm transition-colors min-h-[400px]">
                 <h3 className="font-bold text-purple-950 dark:text-white text-lg mb-6">Burndown Projection</h3>
+                {baselineTruncated && (
+                    <p className="text-sm text-[var(--color-text-muted)]">
+                        {accelerated.debtFreeDate
+                            ? `The minimum-only line stops when this plan pays off (month ${accelerated.payoffMonths}).`
+                            : 'The minimum-only line shows the first 120 months.'}
+                    </p>
+                )}
                 <div className="h-full w-full">
                     <PayoffComparisonChart data={comparisonData} />
                 </div>
@@ -308,7 +326,7 @@ const DebtSimulator: React.FC<DebtSimulatorProps> = ({ sharedStrategy, onStrateg
                     </span>
                 </h3>
                 <div className="space-y-3">
-                    {payOrder.filter(d => d.balance > 0).map((debt, index) => (
+                    {payOrder.map((debt, index) => (
                         <div key={debt.id} className="flex items-center justify-between p-3 rounded-xl bg-purple-50 dark:bg-white/5 border border-purple-100 dark:border-white/5 max-md:gap-2">
                             <div className="flex items-center gap-3 max-md:min-w-0">
                                 <div className="size-6 rounded-full bg-primary/10 text-primary flex items-center justify-center text-xs font-bold max-md:shrink-0">

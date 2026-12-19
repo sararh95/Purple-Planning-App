@@ -210,7 +210,7 @@ describe('calculatePayoffSummary — simulation engine', () => {
         expect(highBal).toBeLessThan(lowBal);
     });
 
-    it('deferred student loan with no graduation date never pays and hits the 600-month cap', () => {
+    it('excludes a deferred student loan with no graduation date', () => {
         const loan = debt({
             type: 'student_loan',
             balance: 10000,
@@ -219,11 +219,11 @@ describe('calculatePayoffSummary — simulation engine', () => {
             studentLoanDetails: { status: 'in_school' }
         } as Partial<Debt>);
         const r = calculatePayoffSummary([loan], 0);
-        expect(r.payoffMonths).toBe(600);
-        expect(r.debtFreeDate).toBeNull(); // never becomes debt-free
+        expect(r.payoffMonths).toBe(0);
+        expect(r.debtFreeDate).toBeNull();
     });
 
-    it('deferred student loan wakes up at graduation and then pays', () => {
+    it('excludes a deferred student loan even with a scheduled graduation', () => {
         const gradYear = new Date().getFullYear() + 1;
         const loan = debt({
             type: 'student_loan',
@@ -233,9 +233,8 @@ describe('calculatePayoffSummary — simulation engine', () => {
             studentLoanDetails: { status: 'in_school', graduationDate: `${gradYear}-01-15` }
         } as Partial<Debt>);
         const r = calculatePayoffSummary([loan], 0);
-        expect(r.payoffMonths).toBeGreaterThan(1); // deferred for a while
-        expect(r.payoffMonths).toBeLessThan(600); // but does pay off
-        expect(r.debtFreeDate).not.toBeNull();
+        expect(r.payoffMonths).toBe(0);
+        expect(r.debtFreeDate).toBeNull();
     });
 
     it('does not invent payments when the minimum is zero', () => {
