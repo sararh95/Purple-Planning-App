@@ -18,6 +18,7 @@ import { incomeSourceFor } from '../utils/incomeAttribution';
 
 
 type ExpenseType = 'general' | 'budget' | 'debt' | 'subscription' | 'income';
+type ReimbursementBudgetChoice = { category: string; origin: 'saved' | 'picked' };
 
 interface AddExpenseModalProps {
     /**
@@ -90,6 +91,30 @@ export const AddExpenseModal: React.FC<AddExpenseModalProps> = ({ onSave, onCanc
         .flatMap(plan => plan.installments.filter(row => row.status === 'pending').map(installment => ({ plan, installment, key: `${plan.id}/${installment.id}` })));
     const [selectedSubscription, setSelectedSubscription] = useState<Subscription | null>(null);
     const [selectedIncomeSource, setSelectedIncomeSource] = useState<IncomeSource | null>(null);
+    const [reimbursementBudget, setReimbursementBudget] = useState<ReimbursementBudgetChoice | null>(null);
+    const previousIncomeSource = useRef<IncomeSource | null>(null);
+    // Resolve the selected ID against the latest snapshot without resetting the draft.
+    const currentIncomeSource = selectedIncomeSource && incomeSources.find(source => source.id === selectedIncomeSource.id);
+    const isReimbursement = expenseType === 'income' && currentIncomeSource?.type === 'reimbursement';
+    const refundBudgetIsAvailable = !!reimbursementBudget && availableCategories.some(budget => budget.category === reimbursementBudget.category);
+    const canKeepSavedCategory = reimbursementBudget?.origin === 'saved' && date.slice(0, 7) === transaction?.date.slice(0, 7);
+    const reimbursementCategory = reimbursementBudget && (refundBudgetIsAvailable || canKeepSavedCategory)
+        ? reimbursementBudget.category : '';
+    const previewCategory = isReimbursement ? reimbursementCategory : category;
+
+    useEffect(() => {
+        if (currentIncomeSource) {
+            const previous = previousIncomeSource.current;
+            if (previous?.id === currentIncomeSource.id && previous.type === 'reimbursement' && currentIncomeSource.type !== 'reimbursement') {
+                setCategory(currentIncomeSource.name);
+            }
+            previousIncomeSource.current = currentIncomeSource;
+        }
+        // A pick that disappeared must stay cleared if the category returns to the list.
+        if (reimbursementBudget && (!isReimbursement || (reimbursementBudget.origin === 'picked' && !refundBudgetIsAvailable))) {
+            setReimbursementBudget(null);
+        }
+    }, [currentIncomeSource, isReimbursement, reimbursementBudget, refundBudgetIsAvailable]);
     /**
      * Where the money came from — spec `B8`, `DEBT_SPEC` Part 6.
      *
@@ -169,6 +194,7 @@ export const AddExpenseModal: React.FC<AddExpenseModalProps> = ({ onSave, onCanc
         if (initializedFor.current === identity) return;
         initializedFor.current = identity;
         incomeSourceChanged.current = false;
+        setReimbursementBudget(null);
         setAmountIsManual(!!transaction);
         if (transaction) {
             setAmount(transaction.amount.toString());
@@ -181,6 +207,9 @@ export const AddExpenseModal: React.FC<AddExpenseModalProps> = ({ onSave, onCanc
                 setExpenseType('income');
                 const source = incomeSourceFor(transaction, incomeSources);
                 if (source) setSelectedIncomeSource(source);
+                if (source?.type === 'reimbursement') {
+                    setReimbursementBudget({ category: transaction.category, origin: 'saved' });
+                }
             }
         } else if (initialData) {
             if (initialData.amount) setAmount(initialData.amount.toString());
@@ -288,13 +317,12 @@ export const AddExpenseModal: React.FC<AddExpenseModalProps> = ({ onSave, onCanc
     const handleIncomeSourceSelect = (source: IncomeSource) => {
         incomeSourceChanged.current = true;
         setSelectedIncomeSource(source);
+        setReimbursementBudget(null);
         setSelectedBudget(null);
         setSelectedDebtId(null);
         setSelectedSubscription(null);
 
         if (source.type === 'reimbursement') {
-            // For reimbursements, we keep the source selected but require a Category pick
-            // We DON'T set the category to the source name yet.
             setCategory('');
             setAmount(source.expectedMonthly > 0 ? source.expectedMonthly.toString() : '');
             setDescription(`${source.name} Reimbursement`);
@@ -318,6 +346,7 @@ export const AddExpenseModal: React.FC<AddExpenseModalProps> = ({ onSave, onCanc
         setSelectedDebtId(null);
         setSelectedSubscription(null);
         setSelectedIncomeSource(null);
+        setReimbursementBudget(null);
         // Clear fields only if switching to general/income to avoid stale data
         if (type === 'general' || type === 'income') {
             setAmount('');
@@ -382,16 +411,19 @@ export const AddExpenseModal: React.FC<AddExpenseModalProps> = ({ onSave, onCanc
             toast.error('Choose the debt this payment is for. To save it as an ordinary expense, use the Expense tab.');
             return;
         }
-        // Resolve the selected ID against the latest snapshot, without resetting
-        // typed fields. A rename may have saved its source before all row labels.
-        const currentIncomeSource = selectedIncomeSource && incomeSources.find(source => source.id === selectedIncomeSource.id);
         if (expenseType === 'income' && selectedIncomeSource && !currentIncomeSource) {
             toast.error('This income source no longer exists. Choose another source before saving.');
             return;
         }
+        if (isReimbursement && !reimbursementCategory) {
+            toast.error('Choose a budget to refund before saving this reimbursement.');
+            return;
+        }
+        // An ordinary source rename may have saved its label before all row labels.
         const pendingRename = (currentIncomeSource as (IncomeSource & { _categoryRename?: { from: string; to: string } }) | undefined)?._categoryRename;
-        const incomeCategory = currentIncomeSource && (category === selectedIncomeSource?.name || category === pendingRename?.from)
+        const ordinaryIncomeCategory = currentIncomeSource && (category === selectedIncomeSource?.name || category === pendingRename?.from)
             ? currentIncomeSource.name : category;
+        const incomeCategory = isReimbursement ? reimbursementCategory : ordinaryIncomeCategory;
         if (expenseType === 'income' && !transaction) {
             // Only claim success if the write actually happened. A closed month
             // rejects it with its own error toast — showing "logged successfully"
@@ -399,8 +431,6 @@ export const AddExpenseModal: React.FC<AddExpenseModalProps> = ({ onSave, onCanc
             // was not, and closed the modal as if the work were done.
             let logged: WriteResult;
             if (currentIncomeSource) {
-                // Use standard logIncome which updates the source
-                // Pass 'category' state as override (crucial for Reimbursements)
                 logged = await logIncome(currentIncomeSource.id, numAmount, date, description, incomeCategory, sourceAccountId, formCommandId.current);
             } else {
                 // One-off income, just add transaction directly
@@ -436,7 +466,7 @@ export const AddExpenseModal: React.FC<AddExpenseModalProps> = ({ onSave, onCanc
                 principalAmount: transaction.linkedInstallmentId ? transaction.principalAmount : expenseType === 'debt' && selectedDebt ? numAmount - interest : undefined,
                 category: expenseType === 'income' ? incomeCategory : category,
                 date,
-                description: description || `${category} expense`,
+                description: description || `${isReimbursement ? reimbursementCategory : category} expense`,
                 ...(expenseType === 'income' ? {
                     sourceId: currentIncomeSource?.id ?? (incomeSourceChanged.current ? '' : transaction.sourceId),
                 } : { isRecurring }),
@@ -905,8 +935,7 @@ export const AddExpenseModal: React.FC<AddExpenseModalProps> = ({ onSave, onCanc
                         </div>
                     )}
 
-                    {/* Reimbursement Category Picker (Reuse General Logic) */}
-                    {expenseType === 'income' && selectedIncomeSource?.type === 'reimbursement' && (
+                    {isReimbursement && (
                         <div className="space-y-3">
                             <div className="flex justify-between items-center">
                                 <label className="block text-xs font-bold text-gray-500 dark:text-purple-300/80 uppercase tracking-wider">
@@ -914,7 +943,12 @@ export const AddExpenseModal: React.FC<AddExpenseModalProps> = ({ onSave, onCanc
                                 </label>
                                 <button
                                     type="button"
-                                    onClick={() => { incomeSourceChanged.current = true; setSelectedIncomeSource(null); }}
+                                    onClick={() => {
+                                        incomeSourceChanged.current = true;
+                                        if (reimbursementCategory) setCategory(reimbursementCategory);
+                                        setReimbursementBudget(null);
+                                        setSelectedIncomeSource(null);
+                                    }}
                                     className="text-[10px] text-emerald-500 hover:underline"
                                 >
                                     Change Source
@@ -923,12 +957,12 @@ export const AddExpenseModal: React.FC<AddExpenseModalProps> = ({ onSave, onCanc
 
                             <div className="grid grid-cols-3 gap-2.5 max-h-60 overflow-y-auto custom-scrollbar p-2">
                                 {availableCategories.map(budget => {
-                                    const isSelected = category === budget.category;
+                                    const isSelected = reimbursementCategory === budget.category;
                                     return (
                                         <button
                                             key={budget.id}
                                             type="button"
-                                            onClick={() => setCategory(budget.category)}
+                                            onClick={() => setReimbursementBudget({ category: budget.category, origin: 'picked' })}
                                             style={isSelected ? { background: '#10b981' } : undefined}
                                             className={`group relative flex flex-col items-center justify-center p-2.5 rounded-xl border transition-all duration-300 hover:scale-105 hover:shadow-xl ${isSelected
                                                 ? 'border-transparent shadow-lg shadow-emerald-600/40 scale-[1.02] text-white'
@@ -1054,7 +1088,7 @@ export const AddExpenseModal: React.FC<AddExpenseModalProps> = ({ onSave, onCanc
                     )}
 
                     {/* Preview */}
-                    {category && amount && (
+                    {previewCategory && amount && (
                         <div className="p-4 rounded-xl bg-gradient-to-br from-purple-50 to-pink-50 dark:from-purple-600/10 dark:to-pink-600/10 border border-purple-200 dark:border-purple-500/20">
                             <p className="text-[10px] font-bold text-purple-600 dark:text-purple-400 uppercase tracking-wider mb-3">Preview</p>
                             <div className="flex items-center justify-between">
@@ -1065,9 +1099,9 @@ export const AddExpenseModal: React.FC<AddExpenseModalProps> = ({ onSave, onCanc
                                         </span>
                                     </div>
                                     <div>
-                                        <p className="font-bold text-gray-900 dark:text-white">{description || category}</p>
+                                        <p className="font-bold text-gray-900 dark:text-white">{description || previewCategory}</p>
                                         <p className="text-xs text-gray-500 dark:text-purple-300/60">
-                                            {category} {expenseType !== 'income' && isRecurring && '· Recurring'}
+                                            {previewCategory} {expenseType !== 'income' && isRecurring && '· Recurring'}
                                         </p>
                                     </div>
                                 </div>
