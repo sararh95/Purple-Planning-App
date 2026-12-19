@@ -6,7 +6,17 @@ import { useAuth } from '../context/AuthContext';
 import { Check, ChevronRight, Shield, Lock, Wallet, Home, Plane, TrendingUp, AlertCircle, Sparkles, User, ArrowRight, Plus, Trash2, CreditCard } from 'lucide-react';
 import type { Account, Goal } from '../types';
 import { isLiabilityType } from '../utils/netWorth';
-import { failedSteps, saveProblemMessage } from '../utils/onboardingSave';
+import { buildCardPayload, type CorrectionField, type SaveFailure, saveFailureLabels, saveFailureReason, saveItemProblemMessage } from '../utils/onboardingSave';
+import { typedAccountStep } from '../utils/onboardingTypedAccount';
+
+const correctionLabels: Record<CorrectionField, string> = {
+    name: 'name',
+    balance: 'balance',
+    apr: 'interest rate',
+    limit: 'credit limit'
+};
+
+const accountKind = (type: Account['type']) => isLiabilityType(type) ? 'card' : 'account';
 
 const Onboarding: React.FC = () => {
     const navigate = useNavigate();
@@ -19,17 +29,16 @@ const Onboarding: React.FC = () => {
     const [name, setName] = useState('');
     const [accounts, setAccounts] = useState<Account[]>([]);
     const [newAccount, setNewAccount] = useState({ name: '', type: 'checking', balance: '', apr: '', limit: '' });
+    const [accountProblem, setAccountProblem] = useState('');
     const [selectedGoal, setSelectedGoal] = useState<string | null>(null);
     const [goalId] = useState(() => crypto.randomUUID());
 
     // Handlers
-    const handleAddAccount = () => {
-        if (!newAccount.name || !newAccount.balance) return;
-
+    const addFormAccount = (accountName: string) => {
         const type = newAccount.type as Account['type'];
         const account: Account = {
             id: Date.now().toString(),
-            name: newAccount.name,
+            name: accountName,
             type: type,
             balance: parseFloat(newAccount.balance),
             icon: type === 'credit_card' ? 'credit_card' : type === 'savings' ? 'savings' : 'account_balance',
@@ -38,8 +47,19 @@ const Onboarding: React.FC = () => {
             limit: newAccount.limit ? parseFloat(newAccount.limit) : undefined
         };
 
-        setAccounts([...accounts, account]);
+        setAccounts(previous => [...previous, account]);
         setNewAccount({ name: '', type: 'checking', balance: '', apr: '', limit: '' });
+    };
+
+    const handleAddAccount = () => {
+        setAccountProblem('');
+        if (!newAccount.name || !newAccount.balance) return;
+        addFormAccount(newAccount.name);
+    };
+
+    const changeAccountForm = (field: keyof typeof newAccount, value: string) => {
+        setNewAccount(previous => ({ ...previous, [field]: value }));
+        setAccountProblem('');
     };
 
     const removeAccount = (id: string) => {
@@ -52,6 +72,19 @@ const Onboarding: React.FC = () => {
 
     const [isFinishing, setIsFinishing] = useState(false);
     const [saveProblem, setSaveProblem] = useState('');
+    const [saveFailures, setSaveFailures] = useState<SaveFailure[]>([]);
+    const [correctionText, setCorrectionText] = useState<Record<string, string>>({});
+    const failureLabels = saveFailureLabels(saveFailures);
+
+    const correctAccount = (failure: SaveFailure, field: CorrectionField, key: string, text: string) => {
+        setCorrectionText(previous => ({ ...previous, [key]: text }));
+        const value = text.trim() === '' ? NaN : Number(text);
+        const optionalValue = (field === 'apr' || field === 'limit') && text.trim() === '' ? undefined : value;
+        const change = field === 'name' ? { name: text } : { [field]: optionalValue };
+        setAccounts(previous => previous.map(account =>
+            account.id === failure.id && accountKind(account.type) === failure.kind ? { ...account, ...change } : account
+        ));
+    };
 
     const finalizeAndExit = async () => {
         setIsFinishing(true);
@@ -74,50 +107,14 @@ const Onboarding: React.FC = () => {
             }
             failureMessage = 'We could not finish setup.';
 
-            // 2. Save Accounts (Parallel & Awaited)
-            //
-            // BL-O127. Credit cards entered here used to be stored as ACCOUNTS.
-            // That worked while `addAccount` auto-created a mirrored Debt, but
-            // DEBT_SPEC Part 6 stage 3 retired the mirror, and this screen was
-            // never moved with it. The result was a card that counted towards
-            // "Total Debt" and net worth on the Dashboard while the Debt Manager
-            // said "You are Debt Free!" — one card, two answers — and no payoff
-            // plan, utilisation or due-date reminder, because every debt feature
-            // reads `debts`, not `accounts`.
-            //
-            // The form already collects APR and credit limit for this type, so a
-            // card has everything a Debt needs except a minimum payment and a due
-            // day. Those two take AddDebtModal's own defaults (`:293`, `:295`) so
-            // a card added here and a card added there are the same record —
-            // both are editable on the Debt Manager afterwards.
-            const [liabilities, assets] = accounts.reduce<[Account[], Account[]]>(
-                (acc, a) => (acc[isLiabilityType(a.type) ? 0 : 1].push(a), acc),
-                [[], []]
-            );
-
-            const results = await Promise.all([
-                ...assets.map(acc => addAccount(acc).then(ok => ({ label: acc.name, ok }))),
-                ...liabilities.map(card => addDebt({
-                    id: card.id,
-                    name: card.name,
-                    // Debt balances are a positive magnitude; the form collects
-                    // "how much you owe", so it is already the right sign.
-                    balance: Math.abs(card.balance),
-                    rate: card.apr ?? 0,
-                    // The card issuer's usual rule: 2% of the balance, with a $25
-                    // floor. AddDebtModal falls back to a flat 25 (`:293`), which is
-                    // right there — it SHOWS a minimum-payment field, so a blank one
-                    // means the user declined to say. This screen never asks, so it
-                    // has to infer, and a flat $25 against a large balance infers
-                    // badly: on a $2,000 card at 19.99% the interest alone is
-                    // $33.32/mo, so the debt would open already unpayable and the
-                    // simulator would correctly but uselessly report "Never".
-                    minPayment: Math.max(25, Math.round(Math.abs(card.balance) * 0.02 * 100) / 100),
-                    dueDate: 15,
-                    type: 'credit_card',
-                    creditLimit: card.limit
-                }).then(ok => ({ label: card.name, ok })))
-            ]);
+            // BL-O127: cards go to the Debt Manager. Keep results in form order.
+            const results = await Promise.all(accounts.map(async (account): Promise<SaveFailure & { ok: boolean }> => {
+                const kind = accountKind(account.type);
+                const card = kind === 'card' ? buildCardPayload(account) : null;
+                const ok = card ? await addDebt(card) : await addAccount(account);
+                const reason = ok ? null : saveFailureReason(kind, card ?? account);
+                return { label: account.name, id: account.id, kind, ok, ...reason };
+            }));
 
             // 3. Create Goal based on selection
             if (selectedGoal) {
@@ -148,12 +145,13 @@ const Onboarding: React.FC = () => {
                         goal = { ...newGoalBase, name: 'Investment Portfolio', targetAmount: 100000, type: 'long-term', color: '#f59e0b', icon: 'account_balance', deadline: formatLocalDateString(fiveYearsFromNow) };
                         break;
                 }
-                if (goal) results.push({ label: goal.name, ok: await addGoal(goal) });
+                if (goal) results.push({ label: goal.name, id: goal.id, kind: 'goal', ok: await addGoal(goal) });
             }
 
-            const failed = failedSteps(results);
+            const failed = results.filter(result => !result.ok);
+            setSaveFailures(failed);
             if (failed.length > 0) {
-                setSaveProblem(saveProblemMessage(failed, results.some(result => result.ok)));
+                setSaveProblem(saveItemProblemMessage(failed, results.some(result => result.ok)));
                 setIsFinishing(false);
                 return;
             }
@@ -172,6 +170,16 @@ const Onboarding: React.FC = () => {
     };
 
     const nextStep = () => setStep(prev => Math.min(prev + 1, totalSteps));
+
+    const continueFromAccounts = () => {
+        const decision = typedAccountStep(newAccount);
+        if (decision.action === 'refuse') {
+            setAccountProblem(decision.message);
+            return;
+        }
+        if (decision.action === 'add') addFormAccount(newAccount.name.trim());
+        nextStep();
+    };
 
     return (
         <div className="font-display min-h-screen bg-[var(--color-background-light)] dark:bg-[var(--color-background-dark)] text-[var(--color-text-main)] flex flex-col items-center justify-center p-6 relative overflow-hidden">
@@ -260,7 +268,7 @@ const Onboarding: React.FC = () => {
                                         type="text"
                                         placeholder="e.g. Chase Sapphire"
                                         value={newAccount.name}
-                                        onChange={e => setNewAccount({ ...newAccount, name: e.target.value })}
+                                        onChange={e => changeAccountForm('name', e.target.value)}
                                         className="w-full bg-[var(--color-background-surface)] rounded-lg px-4 py-2 text-sm font-bold border border-[var(--color-surface-border)] outline-none focus:border-primary text-[var(--color-text-main)]"
                                     />
                                 </div>
@@ -268,7 +276,7 @@ const Onboarding: React.FC = () => {
                                     <label className="text-xs font-bold uppercase text-[var(--color-text-muted)] mb-1 block">Type</label>
                                     <select
                                         value={newAccount.type}
-                                        onChange={e => setNewAccount({ ...newAccount, type: e.target.value })}
+                                        onChange={e => changeAccountForm('type', e.target.value)}
                                         className="w-full bg-[var(--color-background-surface)] rounded-lg px-2 py-2 text-sm font-bold border border-[var(--color-surface-border)] outline-none focus:border-primary text-[var(--color-text-main)]"
                                     >
                                         <option value="checking">Checking</option>
@@ -283,7 +291,7 @@ const Onboarding: React.FC = () => {
                                         type="number"
                                         placeholder="0.00"
                                         value={newAccount.balance}
-                                        onChange={e => setNewAccount({ ...newAccount, balance: e.target.value })}
+                                        onChange={e => changeAccountForm('balance', e.target.value)}
                                         className="w-full bg-[var(--color-background-surface)] rounded-lg px-4 py-2 text-sm font-bold border border-[var(--color-surface-border)] outline-none focus:border-primary text-[var(--color-text-main)]"
                                     />
                                 </div>
@@ -295,7 +303,7 @@ const Onboarding: React.FC = () => {
                                                 type="number"
                                                 placeholder="e.g. 24.99"
                                                 value={newAccount.apr}
-                                                onChange={e => setNewAccount({ ...newAccount, apr: e.target.value })}
+                                                onChange={e => changeAccountForm('apr', e.target.value)}
                                                 className="w-full bg-[var(--color-background-surface)] rounded-lg px-4 py-2 text-sm font-bold border border-[var(--color-surface-border)] outline-none focus:border-primary text-[var(--color-text-main)]"
                                             />
                                         </div>
@@ -305,7 +313,7 @@ const Onboarding: React.FC = () => {
                                                 type="number"
                                                 placeholder="e.g. 10000"
                                                 value={newAccount.limit}
-                                                onChange={e => setNewAccount({ ...newAccount, limit: e.target.value })}
+                                                onChange={e => changeAccountForm('limit', e.target.value)}
                                                 className="w-full bg-[var(--color-background-surface)] rounded-lg px-4 py-2 text-sm font-bold border border-[var(--color-surface-border)] outline-none focus:border-primary text-[var(--color-text-main)]"
                                             />
                                         </div>
@@ -363,9 +371,14 @@ const Onboarding: React.FC = () => {
                             ))}
                         </div>
 
+                        {accountProblem && (
+                            <p role="alert" className="mb-3 wrap-anywhere text-sm font-medium text-red-700 dark:text-red-300">
+                                {accountProblem}
+                            </p>
+                        )}
                         <div className="flex flex-col gap-3">
                             <button
-                                onClick={nextStep}
+                                onClick={continueFromAccounts}
                                 className="w-full py-4 bg-primary hover:bg-primary-dark text-white rounded-xl font-bold text-sm shadow-lg shadow-primary/25 transition-all"
                             >
                                 {accounts.length > 0 ? `Continue (${accounts.length} Accounts)` : 'Continue'}
@@ -444,6 +457,32 @@ const Onboarding: React.FC = () => {
                                 {saveProblem}
                             </p>
                         )}
+
+                        {saveFailures.map((failure, index) => {
+                            const { field } = failure;
+                            if (!field) return null;
+                            const account = accounts.find(item => item.id === failure.id && accountKind(item.type) === failure.kind);
+                            if (!account) return null;
+
+                            const key = `${failure.kind}-${failure.id}-${field}`;
+                            const label = `Corrected ${correctionLabels[field]} for ${failureLabels[index]}`;
+                            const current = account[field];
+                            const initialValue = typeof current === 'string' || Number.isFinite(current) ? String(current) : '';
+                            return (
+                                <label key={key} className="mb-4 block min-w-0 text-left text-sm font-medium wrap-anywhere">
+                                    {label}
+                                    <input
+                                        type={field === 'name' ? 'text' : 'number'}
+                                        step={field === 'name' ? undefined : 'any'}
+                                        placeholder={label}
+                                        value={correctionText[key] ?? initialValue}
+                                        onChange={e => correctAccount(failure, field, key, e.target.value)}
+                                        disabled={isFinishing}
+                                        className="mt-1 min-w-0 w-full max-w-full overflow-x-auto bg-[var(--color-background-surface)] rounded-lg px-4 py-2 border border-[var(--color-surface-border)] outline-none focus:border-primary text-[var(--color-text-main)]"
+                                    />
+                                </label>
+                            );
+                        })}
 
                         <button
                             onClick={finalizeAndExit}
