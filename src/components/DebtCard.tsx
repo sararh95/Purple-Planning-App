@@ -43,6 +43,14 @@ const DebtCard: React.FC<DebtCardProps> = ({
 }) => {
     const isHighAPR = debt.rate > 20;
     const monthlyInterest = (Math.max(0, debt.balance) * (debt.rate / 100)) / 12;
+    const balance = debt.balance;
+    let balanceText = 'Balance unavailable';
+    if (balance != null) {
+        const isCredit = balance < 0;
+        const magnitude = isCredit ? -balance : balance;
+        const amount = debt.type === 'student_loan' ? formatCurrency(Math.abs(balance)) : `$${magnitude.toLocaleString()}`;
+        balanceText = isCredit ? `${amount} credit` : amount;
+    }
 
     // UI State
     const [showHistory, setShowHistory] = useState(false);
@@ -164,7 +172,7 @@ const DebtCard: React.FC<DebtCardProps> = ({
                     <div className="flex items-start gap-2 max-md:shrink-0">
                         <div className="text-right">
                             <div className="text-xl font-bold text-[var(--color-text-main)]">
-                                {debt.balance == null ? 'Balance unavailable' : debt.balance < 0 ? `$${Math.abs(debt.balance).toLocaleString()} credit` : `$${debt.balance.toLocaleString()}`}
+                                {balanceText}
                             </div>
                             <div className="text-[10px] text-[var(--color-text-muted)]">
                                 ${debt.minPayment}/{debt.frequency === 'weekly' ? 'week' : debt.frequency === 'bi-weekly' ? '2 weeks' : 'month'} min
