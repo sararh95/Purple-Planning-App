@@ -404,3 +404,110 @@ test('G5 past-month preview includes undated categories while copying only eligi
     await copied(data, 'Food', 250);
     expect((await nextBudgets(data)).map(row => row.category)).toEqual(['Food']);
 });
+
+async function waitForBudgetSnapshot(page: Page, uid: string, id: string, limit: number | null) {
+    await page.evaluate(async ({ uid, id, limit }) => {
+        const appModule = '/src/config/firebase.ts';
+        const firestoreModule = performance.getEntriesByType('resource')
+            .find(entry => new URL(entry.name).pathname.endsWith('/firebase_firestore.js'))?.name;
+        if (!firestoreModule) throw new Error('The browser has not loaded the app Firestore module');
+        const { db } = await import(/* @vite-ignore */ appModule);
+        const { collection, onSnapshot, query }: typeof import('firebase/firestore') =
+            await import(/* @vite-ignore */ firestoreModule);
+        const budgets = query(collection(db, 'users', uid, 'budgets'));
+        await new Promise<void>((resolve, reject) => {
+            const unsubscribe = onSnapshot(budgets, { includeMetadataChanges: true }, snapshot => {
+                const observedLimit = snapshot.docs.find(doc => doc.id === id)?.data().limit ?? null;
+                if (observedLimit === limit) {
+                    unsubscribe();
+                    resolve();
+                }
+            }, reject);
+        });
+    }, { uid, id, limit });
+}
+
+test('P1 revalidates a Keep limit edited while Budget Prep stays open before copying it', async ({ page, request }, info) => {
+    const data = await seed(page, request);
+    await budgetRow(data, 'food', 'Food', 200);
+    await openHealth(page);
+    await openPrep(page);
+    await kept(page, 'Food', 200);
+
+    await budgetRow(data, 'food', 'Food', 250);
+    // Observe delivery through the original page's Firestore query, with Prep still mounted.
+    await waitForBudgetSnapshot(page, data.uid, 'food', 250);
+
+    await wizardButton(page, /Create & Review/).click();
+    const refreshed = card(page, 'Food').getByRole('button', { name: /Keep \$250\.00/ });
+    await expect(refreshed.or(wizardButton(page, /Confirm & Close Month/))).toBeVisible();
+    const copies = await nextBudgets(data);
+    expect(copies.length, `A new limit must be shown before it is copied. Copied limits: ${copies.map(row => row.limit).join(', ')}`).toBe(0);
+    await kept(page, 'Food', 250);
+    await page.screenshot({ path: info.outputPath('revalidated-keep-390.png'), animations: 'disabled' });
+    await review(page);
+    await copied(data, 'Food', 250);
+    expect(await data.get(closurePath)).toBeNull();
+});
+
+async function openDuplicateFood(page: Page, request: APIRequestContext) {
+    const data = await seed(page, request);
+    await budgetRow(data, 'a-food', 'Food', 250);
+    await budgetRow(data, 'z-food', 'Food', 100);
+    await expenseRow(data, 'food-spend', 180);
+    await openHealth(page);
+    await openPrep(page);
+    const cards = card(page, 'Food');
+    await expect(cards).toHaveCount(2);
+    const first = cards.filter({ has: page.getByRole('button', { name: /Keep \$250\.00/ }) });
+    const second = cards.filter({ has: page.getByRole('button', { name: /Keep \$100\.00/ }) });
+    await expect(first.getByText('On track.', { exact: true })).toBeVisible();
+    await expect(second.getByText('You spent 180 this month (180% of limit).', { exact: true })).toBeVisible();
+    return { data, first, second };
+}
+
+test('P2a duplicate closing cards keep independent Update choices and Custom editors', async ({ page, request }) => {
+    const { data, first, second } = await openDuplicateFood(page, request);
+    const secondUpdate = second.getByRole('button', { name: /Update to \$180\.00/ });
+    await secondUpdate.click();
+    expect(await first.getByText('check_circle', { exact: true }).count(), 'The first Food card still selects Keep').toBe(1);
+    await expect(secondUpdate).toHaveAccessibleName('verified Update to $180.00');
+
+    await first.getByTitle('Custom Amount', { exact: true }).click();
+    const firstInput = first.getByPlaceholder('0.00', { exact: true });
+    await expect(firstInput).toHaveValue('250');
+    expect(await second.getByPlaceholder('0.00', { exact: true }).count(), 'Only the first Food editor opens').toBe(0);
+    await firstInput.fill('235.50');
+    await firstInput.press('Enter');
+
+    await second.getByTitle('Custom Amount', { exact: true }).click();
+    const secondInput = second.getByPlaceholder('0.00', { exact: true });
+    await expect(secondInput).toHaveValue('100');
+    await secondInput.fill('165.00');
+    await secondInput.press('Enter');
+    await expect(first.getByTitle('Custom Amount', { exact: true })).toHaveText('$235.50');
+    await expect(second.getByTitle('Custom Amount', { exact: true })).toHaveText('$165.00');
+    await secondUpdate.click();
+    await review(page);
+    const rows = await nextBudgets(data);
+    expect(rows.filter(row => row.category === 'Food').map(row => row.limit).join(', '), 'Copy uses the eligible first row’s Custom choice').toBe('235.5');
+    await copied(data, 'Food', 235.50);
+    expect(await data.get(closurePath)).toBeNull();
+});
+
+test('P2b revalidates when deleting a duplicate makes a different closing row eligible to copy', async ({ page, request }) => {
+    const { data, second } = await openDuplicateFood(page, request);
+    await second.getByRole('button', { name: /Update to \$180\.00/ }).click();
+    await data.remove('budgets/a-food');
+    await waitForBudgetSnapshot(page, data.uid, 'a-food', null);
+    await wizardButton(page, /Create & Review/).click();
+    const refreshed = wizard(page).getByText('Food', { exact: true });
+    const summary = wizardButton(page, /Confirm & Close Month/);
+    await expect.poll(async () => await refreshed.count() === 1 || await summary.isVisible()).toBe(true);
+    const copies = await nextBudgets(data);
+    expect(copies.length, `The new eligible row must be shown before copying. Copied limits: ${copies.map(row => row.limit).join(', ')}`).toBe(0);
+    await overBudget(page, 'Food', 180, 180, 180, true);
+    await review(page);
+    await copied(data, 'Food', 180);
+    expect(await data.get(closurePath)).toBeNull();
+});
