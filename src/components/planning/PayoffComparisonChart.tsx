@@ -14,8 +14,8 @@ export interface ComparisonDataPoint {
     month: number;
     date: string; // YYYY-MM-DD
     label: string; // e.g. "Jan '25"
-    baselineBalance: number;
-    acceleratedBalance: number;
+    baselineBalance?: number;
+    acceleratedBalance?: number;
 }
 
 interface PayoffComparisonChartProps {
@@ -43,6 +43,7 @@ const PayoffComparisonChart: React.FC<PayoffComparisonChartProps> = ({ data }) =
                         tickFormatter={(value) => `$${value / 1000}k`}
                     />
                     <Tooltip
+                        filterNull
                         contentStyle={{
                             backgroundColor: 'var(--color-background-surface)',
                             borderColor: 'var(--color-surface-border)',
