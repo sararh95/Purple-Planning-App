@@ -32,7 +32,7 @@ const localDates = (page: Page) => page.evaluate(() => {
 });
 
 /** What `DebtCard` prints for a balance. */
-const shown = (page: Page, balance: number) => page.evaluate(value => `$${value.toLocaleString()}`, balance);
+const shown = (page: Page, balance: number) => page.evaluate(value => value.toLocaleString('en-US', { style: 'currency', currency: 'USD' }), balance);
 
 /**
  * An in-school loan: $10,000 at 5%, disbursed two years ago. Made-up data.

@@ -335,7 +335,7 @@ const DebtSimulator: React.FC<DebtSimulatorProps> = ({ sharedStrategy, onStrateg
                                 <div className="max-md:min-w-0">
                                     <div className="font-bold text-purple-950 dark:text-white text-sm max-md:[overflow-wrap:anywhere]">{debt.name}</div>
                                     <div className="text-[10px] text-purple-900/60 dark:text-[var(--color-text-muted)]">
-                                        ${debt.balance.toLocaleString()} • {debt.rate}% APR
+                                        {debt.type === 'student_loan' ? formatCurrency(debt.balance) : `$${debt.balance.toLocaleString()}`} • {debt.rate}% APR
                                     </div>
                                 </div>
                             </div>
