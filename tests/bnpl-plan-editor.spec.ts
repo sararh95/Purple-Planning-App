@@ -402,6 +402,30 @@ test('Add keeps the draft while terms are invalid and rebuilds after correction'
     await saveAddedPlan(page, fixture, dialog, 'Incomplete terms', threePayments);
 });
 
+test('MF-1 clearing an unfinished APR restores the zero-percent Add schedule', async ({ page, request }) => {
+    const fixture = await setup(page, request);
+    await page.goto('/#/debt');
+    const dialog = await openAdd(page);
+    const merchant = 'Cleared APR purchase';
+    await fillTerms(dialog, interestTerms, merchant);
+    await expectPreview(dialog, interestTerms.rows);
+    await expect(addButton(dialog)).toBeEnabled();
+
+    const apr = term(dialog, 'APR %');
+    const aprState = () => apr.evaluate((input: HTMLInputElement) => ({ value: input.value, badInput: input.validity.badInput }));
+    await apr.press('Control+a');
+    await apr.press('Minus');
+    await expect.poll(aprState).toEqual({ value: '', badInput: true });
+    await expect(addButton(dialog)).toBeDisabled();
+    await expectPreview(dialog, interestTerms.rows);
+
+    await apr.press('Backspace');
+    await expect.poll(aprState).toEqual({ value: '', badInput: false });
+    await expect(addButton(dialog), 'clearing the unfinished APR enables Add Plan').toBeEnabled();
+    await expectPreview(dialog, baseTerms.rows);
+    await saveAddedPlan(page, fixture, dialog, merchant, baseTerms);
+});
+
 for (const drift of [undefined, 85]) {
     test(`renaming a partly paid interest plan${drift ? ' with a drifted balance' : ''} preserves money and history`, async ({ page, request }) => {
         const { plan, path, data, providerPath, transactions } = await settledFixture(page, request, { drift, interest: true });
