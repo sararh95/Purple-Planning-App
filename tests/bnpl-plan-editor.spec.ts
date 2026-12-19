@@ -57,7 +57,6 @@ function planDocument(id: string, userId: string, terms: SavedTerms, merchant: s
 async function seed(page: Page, fixture: Fixture, plan: BNPLPlan) {
     const path = `${fixture.plansPath}/${plan.id}`;
     await fixture.data.set(path, plan);
-    await expect.poll(async () => (await fixture.data.get(fixture.providerPath)).balance, { timeout: 30000 }).toBe(plan.remainingBalance);
     await page.goto('/#/debt');
     return path;
 }
@@ -260,6 +259,7 @@ async function settledFixture(page: Page, request: APIRequestContext, options: {
     // Let the payment event finish before seeding the balance that already includes it.
     await expect.poll(() => fixture.data.get(`_paymentState/tx_${transactionId}`)).not.toBeNull();
     const path = await seed(page, fixture, plan);
+    await expect.poll(async () => (await fixture.data.get(fixture.providerPath)).balance, { timeout: 30000 }).toBe(plan.remainingBalance);
     const transactions = await fixture.data.list('transactions');
     return { ...fixture, plan, path, transactions };
 }
