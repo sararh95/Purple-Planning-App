@@ -86,6 +86,10 @@ test('DB-8 shows two decimals on the cards and Attack Plan while keeping older b
         if (load === 'reload') await page.reload();
         for (const { loan, shown } of cases) {
             await expectCardBalance(page, loan.name, shown, `Debt Manager ${load}`);
+            if (loan.studentLoanDetails.status !== 'repayment') {
+                await expect(page.getByText(`${loan.name} is left out of this forecast because it is in school or in grace.`).first()).toBeVisible();
+                continue;
+            }
             const rowAmount = attackPlan.getByText(loan.name, { exact: true }).locator('xpath=following-sibling::div[1]');
             await expect(rowAmount).toBeVisible();
             expect.soft(await rowAmount.innerText(), `Attack Plan ${load}, ${loan.name}`).toBe(`${shown} • ${loan.rate}% APR`);
