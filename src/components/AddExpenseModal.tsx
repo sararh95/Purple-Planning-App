@@ -92,6 +92,8 @@ export const AddExpenseModal: React.FC<AddExpenseModalProps> = ({ onSave, onCanc
     const [selectedSubscription, setSelectedSubscription] = useState<Subscription | null>(null);
     const [selectedIncomeSource, setSelectedIncomeSource] = useState<IncomeSource | null>(null);
     const [reimbursementBudget, setReimbursementBudget] = useState<ReimbursementBudgetChoice | null>(null);
+    // Change Source can keep a pick for unassigned income even after its budget disappears.
+    const [lastPickedReimbursementCategory, setLastPickedReimbursementCategory] = useState('');
     // Resolve the selected ID against the latest snapshot without resetting the draft.
     const currentIncomeSource = selectedIncomeSource && incomeSources.find(source => source.id === selectedIncomeSource.id);
     const sourceWasReimbursement = selectedIncomeSource?.type === 'reimbursement';
@@ -101,11 +103,16 @@ export const AddExpenseModal: React.FC<AddExpenseModalProps> = ({ onSave, onCanc
     const canKeepSavedCategory = reimbursementBudget?.origin === 'saved' && date.slice(0, 7) === transaction?.date.slice(0, 7);
     const reimbursementCategory = reimbursementBudget && (refundBudgetIsAvailable || canKeepSavedCategory)
         ? reimbursementBudget.category : '';
-    const previewCategory = isReimbursement ? reimbursementCategory : category;
+    const draftCategory = expenseType === 'income' && !selectedIncomeSource
+        ? lastPickedReimbursementCategory || category : category;
+    const previewCategory = isReimbursement ? reimbursementCategory : draftCategory;
 
     useEffect(() => {
         if (currentIncomeSource && sourceWasReimbursement !== (currentIncomeSource.type === 'reimbursement')) {
-            if (sourceWasReimbursement) setCategory(currentIncomeSource.name);
+            if (sourceWasReimbursement) {
+                setCategory(currentIncomeSource.name);
+                setLastPickedReimbursementCategory('');
+            }
             // Use the label at the transition as the starting point for later ordinary renames.
             setSelectedIncomeSource(currentIncomeSource);
         }
@@ -194,6 +201,7 @@ export const AddExpenseModal: React.FC<AddExpenseModalProps> = ({ onSave, onCanc
         initializedFor.current = identity;
         incomeSourceChanged.current = false;
         setReimbursementBudget(null);
+        setLastPickedReimbursementCategory('');
         setAmountIsManual(!!transaction);
         if (transaction) {
             setAmount(transaction.amount.toString());
@@ -317,6 +325,7 @@ export const AddExpenseModal: React.FC<AddExpenseModalProps> = ({ onSave, onCanc
         incomeSourceChanged.current = true;
         setSelectedIncomeSource(source);
         setReimbursementBudget(null);
+        setLastPickedReimbursementCategory('');
         setSelectedBudget(null);
         setSelectedDebtId(null);
         setSelectedSubscription(null);
@@ -346,6 +355,7 @@ export const AddExpenseModal: React.FC<AddExpenseModalProps> = ({ onSave, onCanc
         setSelectedSubscription(null);
         setSelectedIncomeSource(null);
         setReimbursementBudget(null);
+        setLastPickedReimbursementCategory('');
         // Clear fields only if switching to general/income to avoid stale data
         if (type === 'general' || type === 'income') {
             setAmount('');
@@ -421,7 +431,7 @@ export const AddExpenseModal: React.FC<AddExpenseModalProps> = ({ onSave, onCanc
         // An ordinary source rename may have saved its label before all row labels.
         const pendingRename = (currentIncomeSource as (IncomeSource & { _categoryRename?: { from: string; to: string } }) | undefined)?._categoryRename;
         const ordinaryIncomeCategory = currentIncomeSource && (category === selectedIncomeSource?.name || category === pendingRename?.from)
-            ? currentIncomeSource.name : category;
+            ? currentIncomeSource.name : draftCategory;
         const incomeCategory = isReimbursement ? reimbursementCategory : ordinaryIncomeCategory;
         if (expenseType === 'income' && !transaction) {
             // Only claim success if the write actually happened. A closed month
@@ -435,7 +445,7 @@ export const AddExpenseModal: React.FC<AddExpenseModalProps> = ({ onSave, onCanc
                 // One-off income, just add transaction directly
                 logged = await addTransaction({
                     amount: numAmount,
-                    category: category || 'Income',
+                    category: incomeCategory || 'Income',
                     date,
                     description: description || 'Income',
                     type: 'income',
@@ -465,7 +475,7 @@ export const AddExpenseModal: React.FC<AddExpenseModalProps> = ({ onSave, onCanc
                 principalAmount: transaction.linkedInstallmentId ? transaction.principalAmount : expenseType === 'debt' && selectedDebt ? numAmount - interest : undefined,
                 category: expenseType === 'income' ? incomeCategory : category,
                 date,
-                description: description || `${isReimbursement ? reimbursementCategory : category} expense`,
+                description: description || `${previewCategory} expense`,
                 ...(expenseType === 'income' ? {
                     sourceId: currentIncomeSource?.id ?? (incomeSourceChanged.current ? '' : transaction.sourceId),
                 } : { isRecurring }),
@@ -946,7 +956,6 @@ export const AddExpenseModal: React.FC<AddExpenseModalProps> = ({ onSave, onCanc
                                     type="button"
                                     onClick={() => {
                                         incomeSourceChanged.current = true;
-                                        if (reimbursementCategory) setCategory(reimbursementCategory);
                                         setReimbursementBudget(null);
                                         setSelectedIncomeSource(null);
                                     }}
@@ -965,8 +974,7 @@ export const AddExpenseModal: React.FC<AddExpenseModalProps> = ({ onSave, onCanc
                                                 key={budget.id}
                                                 type="button"
                                                 onClick={() => {
-                                                    // Preserve the explicit category if the source is later cleared.
-                                                    setCategory(budget.category);
+                                                    setLastPickedReimbursementCategory(budget.category);
                                                     setReimbursementBudget({ category: budget.category, origin: 'picked' });
                                                 }}
                                                 style={isSelected ? { background: '#10b981' } : undefined}
