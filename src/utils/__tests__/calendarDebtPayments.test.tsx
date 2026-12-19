@@ -193,6 +193,40 @@ describe('Calendar ordinary debt payment regression', () => {
         }
     });
 
+    it.each([
+        { label: 'explicit link and zero card balance', balance: 0, cost: 80, linked: true },
+        { label: 'explicit link and an open card due', balance: 500, cost: 80, linked: true },
+        { label: 'legacy subscription match and an open card due', balance: 500, cost: 55, linked: false },
+    ])('R5b keeps an off-date partial subscription payment with $label', ({ balance, cost, linked }) => {
+        const debt = { ...card, balance };
+        const sub = { ...subscription, cost, renewalDate: '2026-09-14' };
+        const payment = expense({
+            amount: 50, description: 'Juniper Card and Elm Video', linkedDebtId: undefined,
+            ...(linked ? { linkedSubscriptionId: sub.id, linkedSubscriptionDate: sub.renewalDate } : {}),
+        });
+        const remainder = cost - payment.amount;
+        expect(isDebtPayment(debt, payment)).toBe(true);
+        expect(subscriptionPaymentStatus(sub, [payment], 2026, 8, [sub])[0]).toMatchObject({
+            projectedDate: sub.renewalDate, isPaid: false, paidAmount: 50, remaining: remainder, payments: [payment],
+        });
+
+        const events = calendar({ debts: [debt], subscriptions: [sub], transactions: [payment] });
+        expectActual(events, payment);
+        expect(savedRows(events, payment.id)[0].eventType).toBe('transaction');
+        expect(events.get(12)).toHaveLength(1);
+        expect(events.get(14)).toEqual([expect.objectContaining({
+            id: 'sub-subscription-14', date: sub.renewalDate, isPaid: false, amount: remainder,
+        })]);
+        expect(rows(events)).toHaveLength(balance === 0 ? 2 : 3);
+        expect(dailyNet(events, 12)).toBe('-$50.00');
+        expect(dailyNet(events, 14)).toBe(`-$${remainder}.00`);
+        if (balance === 0) expect(due(events, 20, debt)).toBeUndefined();
+        else {
+            expect(due(events, 20, debt)).toMatchObject({ isPaid: false, amount: 50, paidOnDate: undefined });
+            expect(dailyNet(events, 20)).toBe('-$50.00');
+        }
+    });
+
     it('R5b still recognizes the ordinary payment when the subscription matcher rejects it', () => {
         const payment = expense({ description: 'Juniper Card and Elm Video', linkedDebtId: undefined });
         const sub = { ...subscription, cost: 65 };
