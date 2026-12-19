@@ -1,7 +1,7 @@
 import { useMemo } from 'react';
 import { Transaction, Subscription, Debt, Budget, BNPLPlan, TransactionType } from '../types';
 import { monthKeyOf } from '../utils/dateUtils';
-import { subscriptionPaymentStatus } from '../utils/subscriptionMatching';
+import { subscriptionPaymentStatus, type SubscriptionMatch } from '../utils/subscriptionMatching';
 import { subscriptionCostOn } from '../utils/subscriptionUtils';
 import { isDebtPayment, debtOccurrenceStatus } from '../utils/paymentStatus';
 
@@ -84,13 +84,11 @@ export const useCalendarEvents = ({
         const currentMonthStr = (currentMonth + 1).toString().padStart(2, '0');
 
         const subscriptionMatches = subscriptions.map(sub => ({ sub, matches: subscriptionPaymentStatus(sub, transactions, currentYear, currentMonth, subscriptions) }));
-        const assignedSubscriptionPayments = new Set<string>();
-        const sameDaySubscriptionPayments = new Set<string>();
+        const assignedSubscriptionPayments = new Map<string, SubscriptionMatch>();
         for (const { matches } of subscriptionMatches) {
             for (const match of matches) {
                 for (const payment of match.payments) {
-                    assignedSubscriptionPayments.add(payment.id);
-                    if (payment.date === match.projectedDate) sameDaySubscriptionPayments.add(payment.id);
+                    assignedSubscriptionPayments.set(payment.id, match);
                 }
             }
         }
@@ -110,16 +108,17 @@ export const useCalendarEvents = ({
 
             const linkedDebt = t.linkedDebtId ? debts.find(debt => debt.id === t.linkedDebtId) : undefined;
             const ordinaryMatches = ordinaryDebts.filter(debt => isDebtPayment(debt, t));
-            const assignedSubscription = assignedSubscriptionPayments.has(t.id);
-            // In a debt-name collision, the subscription occurrence already
-            // accounts for the expense even if it falls on a different date.
-            if (sameDaySubscriptionPayments.has(t.id) || (assignedSubscription && ordinaryMatches.length > 0)) return;
+            const subscriptionMatch = assignedSubscriptionPayments.get(t.id);
+            // A paid occurrence accounts for the expense in a debt-name collision.
+            // A partial occurrence shows only the remainder, so keep its off-date expense.
+            if (subscriptionMatch && (t.date === subscriptionMatch.projectedDate ||
+                (subscriptionMatch.isPaid && ordinaryMatches.length > 0))) return;
 
             const confirmedInstallment = linkedDebt?.type === 'bnpl' || t.linkedPlanId ||
                 t.linkedInstallmentId || installmentPaymentIds.has(t.id);
-            const hasSubscriptionLink = t.linkedSubscriptionId || t.linkedSubscriptionDate;
+            const hasSubscriptionOwner = subscriptionMatch || t.linkedSubscriptionId || t.linkedSubscriptionDate;
             const ordinaryPayment = ordinaryMatches.length > 0 && (
-                !!t.linkedDebtId || (!hasSubscriptionLink && !confirmedInstallment)
+                !!t.linkedDebtId || (!hasSubscriptionOwner && !confirmedInstallment)
             );
             if (ordinaryPayment) {
                 if (actualPaymentIds.has(t.id)) return;
