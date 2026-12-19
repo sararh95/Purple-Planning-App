@@ -236,3 +236,154 @@ describe('finishing onboarding', () => {
         expect(writes.navigate.mock.calls).toEqual([['/dashboard']]);
     });
 });
+
+describe('continuing with a typed account', () => {
+    function atAccounts() {
+        const page = mount();
+        page.change('Alex', 'e.g. Alex');
+        page.click('Next Step');
+        return page;
+    }
+
+    async function saveFromGoals(page: ReturnType<typeof mount>) {
+        expect(page.text()).toContain('Plan a Trip');
+        page.click('Plan a Trip');
+        page.click('Set Goal & Continue');
+        await page.finish();
+    }
+
+    it('T1 keeps a typed checking account on Continue with the same fields as Add Account', async () => {
+        const explicit = atAccounts();
+        explicit.change('Checking', 'e.g. Chase Sapphire');
+        explicit.change('100', '0.00');
+        explicit.click('Add Account');
+        explicit.click('Continue (1 Accounts)');
+        await saveFromGoals(explicit);
+        const expected = { ...finance.addAccount.mock.calls[0][0], id: expect.any(String) };
+        finance.addAccount.mockClear();
+
+        const page = atAccounts();
+        page.change('  Checking  ', 'e.g. Chase Sapphire');
+        page.change('100', '0.00');
+        page.click('Continue');
+        await saveFromGoals(page);
+
+        expect(finance.addAccount.mock.calls).toEqual([[expected]]);
+        expect(expected).toMatchObject({ name: 'Checking', type: 'checking', balance: 100, icon: 'account_balance', color: 'text-blue-400' });
+    });
+
+    it.each([
+        ['T2', 'Checking', '', 'Add a balance for Checking, or clear the boxes.'],
+        ['T3', '  ', '100', 'Add a name for this account, or clear the boxes.'],
+        ['T4', 'Checking', 'abc', 'Enter the balance as a number, or clear the boxes.'],
+    ])('%s explains why Continue is refused and stays on Accounts', (_case, name, balance, message) => {
+        const page = atAccounts();
+        page.change(name, 'e.g. Chase Sapphire');
+        page.change(balance, '0.00');
+
+        page.click('Continue');
+
+        expect.soft(page.text()).toContain(message);
+        expect.soft(page.text()).toContain('Add your Accounts');
+        expect(page.button('Continue')).toBeDefined();
+        expect(finance.addAccount).not.toHaveBeenCalled();
+    });
+
+    it.each([
+        ['T5', 'Continue', '', ''],
+        ['T6', 'Skip for now', 'Checking', '100'],
+    ])('%s advances without adding an account via %s', async (_case, button, name, balance) => {
+        const page = atAccounts();
+        page.change(name, 'e.g. Chase Sapphire');
+        page.change(balance, '0.00');
+        page.click(button);
+        await saveFromGoals(page);
+
+        expect(finance.addAccount).not.toHaveBeenCalled();
+        expect(finance.addDebt).not.toHaveBeenCalled();
+    });
+
+    it('T7 passes the same card payload through Continue as through Add Account', async () => {
+        function typeCard() {
+            const page = atAccounts();
+            page.change('credit_card', 'select');
+            page.change('Visa', 'e.g. Chase Sapphire');
+            page.change('2000', '0.00');
+            page.change('20', 'e.g. 24.99');
+            page.change('5000', 'e.g. 10000');
+            return page;
+        }
+
+        const explicit = typeCard();
+        explicit.click('Add Account');
+        explicit.click('Continue (1 Accounts)');
+        await saveFromGoals(explicit);
+        const expected = { ...finance.addDebt.mock.calls[0][0], id: expect.any(String) };
+        finance.addDebt.mockClear();
+
+        const page = typeCard();
+        page.click('Continue');
+        await saveFromGoals(page);
+
+        expect(finance.addDebt.mock.calls).toEqual([[expected]]);
+        expect(expected).toMatchObject({ balance: 2000, rate: 20, creditLimit: 5000 });
+    });
+
+    it.each(['name', 'balance', 'Add Account'])('T8 clears the refusal after changing %s', action => {
+        const page = atAccounts();
+        page.change('Checking', 'e.g. Chase Sapphire');
+        if (action === 'Add Account') {
+            page.change('abc', '0.00');
+        }
+        page.click('Continue');
+        const message = action === 'Add Account'
+            ? 'Enter the balance as a number, or clear the boxes.'
+            : 'Add a balance for Checking, or clear the boxes.';
+        expect(page.text()).toContain(message);
+
+        if (action === 'Add Account') {
+            page.click('Add Account');
+        } else {
+            page.change('12', action === 'name' ? 'e.g. Chase Sapphire' : '0.00');
+        }
+        expect(page.text()).not.toContain(message);
+    });
+});
+
+describe('retrying existing onboarding writes', () => {
+    it('R3 resends both items to their original IDs after a transient card failure', async () => {
+        finance.addDebt.mockResolvedValueOnce(false);
+        const page = reachFinish();
+
+        await page.finish();
+        expect(finance.completeOnboarding).not.toHaveBeenCalled();
+        expect(writes.navigate).not.toHaveBeenCalled();
+        vi.setSystemTime(Date.now() + 1000);
+        await page.finish();
+
+        for (const calls of [finance.addAccount.mock.calls, finance.addDebt.mock.calls]) {
+            expect(calls).toHaveLength(2);
+            expect(new Set(calls.map(([item]) => item.id)).size).toBe(1);
+        }
+        expect(finance.completeOnboarding).toHaveBeenCalledTimes(1);
+        expect(writes.navigate.mock.calls).toEqual([['/dashboard']]);
+    });
+
+    it('R9 retains the account and sends it once after the name write is retried', async () => {
+        writes.setDoc.mockRejectedValueOnce(new Error('Name write failed'));
+        const page = reachFinish();
+
+        await page.finish();
+        expectRetry(page, 'We could not save your name. Press Go to Dashboard to try again.');
+        expect(finance.addAccount).not.toHaveBeenCalled();
+        expect(finance.addDebt).not.toHaveBeenCalled();
+        expect(finance.addGoal).not.toHaveBeenCalled();
+        expect(finance.completeOnboarding).not.toHaveBeenCalled();
+
+        await page.finish();
+
+        expect(finance.addAccount.mock.calls).toEqual([[expect.objectContaining({ name: 'Checking', balance: 10 })]]);
+        expect(finance.completeOnboarding).toHaveBeenCalledTimes(1);
+        expect(writes.navigate.mock.calls).toEqual([['/dashboard']]);
+    });
+});
