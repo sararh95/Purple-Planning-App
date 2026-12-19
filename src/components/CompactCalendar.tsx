@@ -253,7 +253,9 @@ const CompactCalendar: React.FC<CompactCalendarProps> = React.memo(({ eventsByDa
             {/* Mobile/Selected Detail View - ALWAYS VISIBLE when selected */}
             {selectedDate && selectedDayTransactions.length > 0 && (
                 <div className="mt-4 pt-4 border-t border-[var(--color-surface-border)] animate-in fade-in slide-in-from-top-2">
-                    <h4 className="text-xs font-bold text-[var(--color-text-muted)] uppercase mb-2">Selected Day Details</h4>
+                    <h4 className="text-xs font-bold text-[var(--color-text-muted)] mb-2">
+                        Selected Day Details — {selectedDate.toLocaleDateString(undefined, { month: 'long', day: 'numeric', year: 'numeric' })}
+                    </h4>
                     <DailySummaryCard transactions={selectedDayTransactions} date={selectedDate} formatMoney={formatMoney} expanded={true} />
                 </div>
             )}
