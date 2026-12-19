@@ -36,8 +36,9 @@ test('wizard balance correction refuses stale balances and commits one audit wit
     expect(await data.list('debtCorrectionCommands')).toHaveLength(1);
 });
 
-async function prepare(page: Page, action: 'goal' | 'rollover' = 'goal') {
-    await page.goto('/#/planning');
+async function prepare(page: Page, action: 'goal' | 'rollover' = 'goal', options: { back?: boolean; skipGoto?: boolean } = {}) {
+    if (!options.skipGoto) await page.goto('/#/planning');
+    if (options.back) await page.getByRole('button', { name: 'Previous Month' }).click();
     await page.getByRole('button', { name: /Close Month|Prepare Month End|Resume Month End/, exact: false }).click();
     for (const name of ['Next: Income Audit', 'Next: Check Cards', 'Next: Financial Health']) await page.getByRole('button', { name, exact: false }).click();
     await page.getByRole('button', { name: action === 'goal' ? /Save to Sinking Fund/ : /Rollover Surplus/ }).click();
@@ -50,24 +51,26 @@ async function prepare(page: Page, action: 'goal' | 'rollover' = 'goal') {
 test('two-tab month close earmarks once and reclose preserves cash through reload', async ({ page, context, request }) => {
     test.setTimeout(90000); page.setDefaultTimeout(10000);
     await signUp(page, 'month-goal'); const data = await financeEmulator(page, request);
-    const month = new Date().toLocaleDateString('en-CA').slice(0, 7);
+    const now = new Date();
+    const month = new Date(now.getFullYear(), now.getMonth() - 1, 1).toLocaleDateString('en-CA').slice(0, 7);
     await data.set('accounts/cash', { id: 'cash', name: 'Cash', type: 'checking', balance: 1000 });
     await data.set('goals/goal', { id: 'goal', name: 'Closing goal', targetAmount: 1000, savedAmount: 100, type: 'short-term' });
     await data.set('budgets/month-budget', { id: 'month-budget', month, category: 'Food', limit: 50, spent: 0 });
-    await prepare(page);
-    const other = await context.newPage(); await prepare(other);
+    await prepare(page, 'goal', { back: true });
+    const other = await context.newPage(); await prepare(other, 'goal', { back: true });
     await Promise.all([page, other].map(tab => tab.getByRole('button', { name: /Confirm & Close Month/ }).click()));
     await expect.poll(async () => (await data.get(`monthlyClosures/${month}`))?.status).toBe('finalized');
     await expect.poll(async () => (await data.get('goals/goal')).savedAmount).toBe(150);
     expect(await data.list('transactions')).toHaveLength(0);
     expect((await data.get('accounts/cash')).balance).toBe(1000);
     await other.close(); await page.goto('/#/planning'); await page.reload();
+    await page.getByRole('button', { name: 'Previous Month' }).click();
     await page.getByRole('button', { name: /Review Closed Month/ }).click();
     await page.getByRole('button', { name: /Reopen Month/ }).click();
     await expect(page.getByRole('button', { name: /Resume Month End/ })).toBeVisible();
     await data.set('budgets/month-budget', { id: 'month-budget', month, category: 'Food', limit: 75, spent: 0 });
     await data.set('goals/goal', { id: 'goal', name: 'Closing goal', targetAmount: 1000, savedAmount: 175, type: 'short-term' });
-    await prepare(page);
+    await prepare(page, 'goal', { skipGoto: true });
     await page.getByRole('button', { name: /Confirm & Close Month/ }).click();
     await expect.poll(async () => (await data.get(`monthlyClosures/${month}`)).status).toBe('finalized');
     expect((await data.get('goals/goal')).savedAmount).toBe(200);
@@ -78,11 +81,11 @@ test('two-tab month close earmarks once and reclose preserves cash through reloa
 test('refused month close keeps its form and retries one carry allowance without income', async ({ page, context, request }) => {
     test.setTimeout(90000); page.setDefaultTimeout(10000);
     await signUp(page, 'month-carry'); const data = await financeEmulator(page, request);
-    const now = new Date(); const month = now.toLocaleDateString('en-CA').slice(0, 7);
-    const next = new Date(now.getFullYear(), now.getMonth() + 1, 1).toLocaleDateString('en-CA').slice(0, 7);
+    const now = new Date(); const month = new Date(now.getFullYear(), now.getMonth() - 1, 1).toLocaleDateString('en-CA').slice(0, 7);
+    const next = now.toLocaleDateString('en-CA').slice(0, 7);
     await data.set('accounts/cash', { id: 'cash', name: 'Cash', type: 'checking', balance: 1000 });
     await data.set('budgets/month-budget', { id: 'month-budget', month, category: 'Food', limit: 50, spent: 0 });
-    await prepare(page, 'rollover');
+    await prepare(page, 'rollover', { back: true });
     await context.setOffline(true);
     await page.getByRole('button', { name: /Confirm & Close Month/ }).click();
     await expect(page.getByRole('button', { name: /Confirm & Close Month/ })).toBeEnabled({ timeout: 20000 });
