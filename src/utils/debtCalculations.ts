@@ -2,6 +2,9 @@ import { BNPLPlan, Debt } from '../types';
 import { debtSchedule } from './debtSchedule';
 import { getTodayLocalDateString, parseLocalDate, addMonths, formatLocalDateString } from './dateUtils';
 
+/** True when a balance, rounded to cents, is more than one cent. Floating-point safe. */
+const owesMoreThanOneCent = (balance: number): boolean => Math.round(balance * 100) > 1;
+
 /**
  * Simple daily interest accrual between two YYYY-MM-DD dates (BL-O4).
  * - Local-midnight parsing (no UTC shift) and Math.round on the day diff so
@@ -290,7 +293,7 @@ export const calculatePayoffSummary = (
         debtBreakdown: simDebts.map(d => ({ id: d.id, balance: d.currentBalance }))
     });
 
-    while (simDebts.some(d => d.currentBalance > 0.01) && month < MAX_MONTHS) {
+    while (simDebts.some(d => owesMoreThanOneCent(d.currentBalance)) && month < MAX_MONTHS) {
         month++;
         // BL-O57: setMonth OVERFLOWS rather than clamping — from Jan 31,
         // setMonth(+1) gives Mar 3, not Feb 28. Run the simulation on the
@@ -347,7 +350,7 @@ export const calculatePayoffSummary = (
         if (availableSurplus > 0) {
             // Sort active debts by strategy
             // Note: We filter for > 0.01 to avoid floating point ghosts
-            const activeDebts = simDebts.filter(d => d.currentBalance > 0.01);
+            const activeDebts = simDebts.filter(d => owesMoreThanOneCent(d.currentBalance));
 
             // Re-apply sort logic on dynamic balances if snowball (since balances change)
             // Avalanche is static (APR constant), Hybrid is mixed.
@@ -395,7 +398,7 @@ export const calculatePayoffSummary = (
     const growing: SimulationResult['growing'] = [];
     const unfinished: SimulationResult['unfinished'] = [];
     const finalMonth = formatLocalDateString(debtFreeDate).slice(0, 7);
-    for (const debt of simDebts.filter(debt => debt.currentBalance > 0.01)) {
+    for (const debt of simDebts.filter(debt => owesMoreThanOneCent(debt.currentBalance))) {
         const endingCents = Math.round(debt.currentBalance * 100);
         const startingCents = Math.round(debt.balance * 100);
         const grew = endingCents > startingCents;
@@ -421,7 +424,7 @@ export const calculatePayoffSummary = (
         payoffMonths: month,
         totalInterest: cumulativeInterest,
         debtFreeDate: (simDebts.length > 0 || excluded.length === 0)
-            && simDebts.every(d => d.currentBalance <= 0.01) ? debtFreeDate : null,
+            && simDebts.every(d => !owesMoreThanOneCent(d.currentBalance)) ? debtFreeDate : null,
         timeSeries,
         excluded,
         growing,

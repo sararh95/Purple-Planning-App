@@ -316,3 +316,21 @@ describe('unchanged forecast and wrapper values from BASE', () => {
         }
     });
 });
+
+describe('whole-cent payoff threshold at the cap', () => {
+    it('a debt with exactly one cent left at month 600 counts as paid', () => {
+        const oneCentLeft = debt('one-cent-left', 6000.01, 0, 10);
+        for (const result of both([oneCentLeft])) {
+            expect(result.unfinished).toEqual([]);
+            expect(result.debtFreeDate).not.toBeNull();
+        }
+    });
+
+    it('a debt with two cents left at month 600 is named as unpaid', () => {
+        const twoCentsLeft = debt('two-cents-left', 6000.02, 0, 10);
+        for (const result of both([twoCentsLeft])) {
+            expect(result.unfinished).toEqual([unpaid(twoCentsLeft, 'remaining-balance')]);
+            expect(result.debtFreeDate).toBeNull();
+        }
+    });
+});
