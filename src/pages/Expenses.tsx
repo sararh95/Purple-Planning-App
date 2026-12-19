@@ -65,15 +65,22 @@ const ExpensesScreen: React.FC = () => {
     const [searchTerm, setSearchTerm] = useState('');
     const [transactionLimit, setTransactionLimit] = useState(10);
 
-    // Filter Expense Transactions with date range (shared with Income.tsx)
+    // The selected period drives the summaries and categorization candidates.
     const { transactions: expenseTransactions } = useFilteredTransactions(transactions, {
         timeRange,
         selectedMonth,
         customStartDate,
         customEndDate,
-        type: 'expense',
-        searchTerm
+        type: 'expense'
     });
+
+    const matchingTransactions = useMemo(() => {
+        if (!searchTerm) return expenseTransactions;
+        const term = searchTerm.toLowerCase();
+        return expenseTransactions.filter(t =>
+            t.description.toLowerCase().includes(term) || t.category.toLowerCase().includes(term)
+        );
+    }, [expenseTransactions, searchTerm]);
 
     const { spending: totalExpenses, debtPayments } = useMemo(() => spendingTotals(expenseTransactions, debts), [expenseTransactions, debts]);
 
@@ -107,7 +114,7 @@ const ExpensesScreen: React.FC = () => {
             return totalExpenses > 0 ? null : 0;
         }
         return ((totalExpenses - prevExpenses) / prevExpenses) * 100;
-    }, [expenseTransactions, totalExpenses, timeRange, transactions, selectedMonth, debts]);
+    }, [totalExpenses, timeRange, transactions, selectedMonth, debts]);
 
     const uncategorizedTransactions = useMemo(() =>
         expenseTransactions.filter(t => t.category === 'Uncategorized'),
@@ -210,9 +217,24 @@ const ExpensesScreen: React.FC = () => {
     };
 
     const handleApplyAutoCategorization = async (suggestions: CategorySuggestion[]) => {
-        const promises = suggestions.map(s => updateTransaction(s.transactionId, { category: s.suggestedCategory }));
-        await Promise.all(promises);
-        toast.success(`Categorized ${suggestions.length} transactions!`);
+        const results = await Promise.all(suggestions.map(s =>
+            updateTransaction(s.transactionId, { category: s.suggestedCategory })
+        ));
+        const saved = results.filter(result => result.ok).length;
+        const refused = results.length - saved;
+        const savedTransactions = `${saved} ${saved === 1 ? 'transaction' : 'transactions'}`;
+
+        if (refused === 0) {
+            toast.success(`Categorized ${savedTransactions}!`);
+        } else {
+            const refusedTransactions = `${refused} ${refused === 1 ? 'transaction' : 'transactions'}`;
+            if (saved === 0) {
+                const categories = refused === 1 ? 'the category' : 'categories';
+                toast.error(`No transactions were categorized. Couldn't save ${categories} for ${refusedTransactions}.`);
+            } else {
+                toast.error(`Categorized ${savedTransactions}. ${refusedTransactions} couldn't be saved.`);
+            }
+        }
         setIsAIModalOpen(false);
     };
 
@@ -733,7 +755,7 @@ const ExpensesScreen: React.FC = () => {
                                     </div>
 
                                     <div className="divide-y divide-[var(--color-surface-border)] max-h-[600px] overflow-y-auto">
-                                        {expenseTransactions.length === 0 && (
+                                        {matchingTransactions.length === 0 && (
                                             searchTerm ? (
                                                 <EmptyState
                                                     compact
@@ -752,7 +774,7 @@ const ExpensesScreen: React.FC = () => {
                                                 />
                                             )
                                         )}
-                                        {expenseTransactions.slice(0, transactionLimit).map((t) => (
+                                        {matchingTransactions.slice(0, transactionLimit).map((t) => (
                                             <div key={t.id} className="grid grid-cols-12 gap-4 px-4 py-4 items-center hover:bg-[var(--color-surface-border)]/10 transition-colors group cursor-pointer">
                                                 <div className="col-span-4 flex items-center gap-3">
                                                     <div className={`size-10 rounded-lg ${getCategoryColor(t.category)} flex items-center justify-center shrink-0`}>
@@ -835,7 +857,7 @@ const ExpensesScreen: React.FC = () => {
                                         ))}
                                     </div>
 
-                                    {expenseTransactions.length > transactionLimit && (
+                                    {matchingTransactions.length > transactionLimit && (
                                         <div className="p-4 text-center border-t border-[var(--color-surface-border)]">
                                             <button onClick={() => setTransactionLimit(prev => prev + 20)} className="text-xs font-bold text-primary hover:underline">View All Transactions</button>
                                         </div>
