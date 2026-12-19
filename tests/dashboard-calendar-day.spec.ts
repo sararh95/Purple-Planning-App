@@ -327,3 +327,17 @@ test('G2 the expanded list shows just its day while other dates keep their previ
     await selectDay(view, previous, 10);
     await expectDayItems(details, ['Previous freelance deposit', 'Previous market groceries']);
 });
+
+test.describe('non-Gregorian browser locale', () => {
+    test.use({ locale: 'fa-IR' });
+
+    test('R6 day and month labels stay Gregorian in a non-Gregorian browser locale', async ({ page, request }) => {
+        const { current } = await signInWithFixture(page, request);
+        const view = dashboard(page);
+        await expect(view.header.getByText(current.label, { exact: true })).toBeVisible();
+        const date = await selectDay(view, current, 10);
+        await expect(view.header.getByText(`Calendar day — ${date}`, { exact: true })).toBeVisible();
+        await expect(view.details).toBeVisible();
+        await expect(view.details).toHaveText(`Selected Day Details — ${date}`);
+    });
+});

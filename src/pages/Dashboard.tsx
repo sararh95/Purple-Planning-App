@@ -251,7 +251,7 @@ const DashboardScreen: React.FC = () => {
                                 <ChevronLeft size={18} className="text-[var(--color-text-muted)] group-hover:text-primary transition-colors" />
                             </button>
                             <span className="px-3 text-sm font-bold text-[var(--color-text-main)] min-w-[120px] text-center">
-                                {selectedMonth.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}
+                                {selectedMonth.toLocaleDateString('en-US', { month: 'long', year: 'numeric' })}
                             </span>
                             <button
                                 onClick={() => {
@@ -267,7 +267,7 @@ const DashboardScreen: React.FC = () => {
                         {selectedDate && (
                             <div className="flex items-center gap-2 px-3 py-1.5 bg-primary/10 text-primary rounded-lg border border-primary/20 animate-in fade-in slide-in-from-left-2">
                                 <span className="text-xs font-bold">
-                                    Calendar day — {selectedDate.toLocaleDateString(undefined, { month: 'long', day: 'numeric', year: 'numeric' })}
+                                    Calendar day — {selectedDate.toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })}
                                 </span>
                                 <button
                                     aria-label="Clear selected day" onClick={() => setSelectedDate(null)}
