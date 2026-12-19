@@ -2,8 +2,8 @@ import { BNPLPlan, Debt } from '../types';
 import { debtSchedule } from './debtSchedule';
 import { getTodayLocalDateString, parseLocalDate, addMonths, formatLocalDateString } from './dateUtils';
 
-/** True when a balance, rounded to cents, is more than one cent. Floating-point safe. */
-const owesMoreThanOneCent = (balance: number): boolean => Math.round(balance * 100) > 1;
+/** True when a balance is more than $0.01, ignoring floating-point noise (for example 0.010000000000218). */
+const owesMoreThanOneCent = (balance: number): boolean => balance - 0.01 > 1e-9;
 
 /**
  * Simple daily interest accrual between two YYYY-MM-DD dates (BL-O4).

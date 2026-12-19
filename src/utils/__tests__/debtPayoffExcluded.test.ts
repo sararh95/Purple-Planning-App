@@ -333,4 +333,10 @@ describe('whole-cent payoff threshold at the cap', () => {
             expect(result.debtFreeDate).toBeNull();
         }
     });
+
+    it('a real fractional-cent balance still owes', () => {
+        const fractionDebt = debt('fraction', 10.40, 12, 5);
+        const result = calculatePayoffSummary([fractionDebt], 5.49, 'avalanche', 0, [], true);
+        expect(result.payoffMonths).toBe(2);
+    });
 });
