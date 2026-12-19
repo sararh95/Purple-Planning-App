@@ -600,3 +600,62 @@ test('MF1 a rename after a reimbursement becomes salary uses the final source na
     await expectIncome(data, { ...expected, id });
     await expectMoney(data, 1015, 40, 0);
 });
+
+test('MF2 a reimbursement pick cannot save an expense from the Subscription tab', async ({ page, request }, info) => {
+    const { data, refund } = await seed(page, request, 'mf2-subscription');
+
+    // The screens expose separate tab sets. Mount the shared modal with all tabs
+    // while keeping the signed-in user's real emulator-backed finance provider.
+    const modalModule = await page.request.get('/src/components/AddExpenseModal.tsx');
+    const toastModule = (await modalModule.text())
+        .match(/["'](\/node_modules\/\.vite\/deps\/react-hot-toast\.js(?:\?[^"']*)?)["']/)?.[1];
+    expect(toastModule, 'The fixture must share the modal’s Vite-resolved toast module').toBeTruthy();
+    await page.route('**/src/index.tsx', route => route.fulfill({
+        contentType: 'application/javascript',
+        body: `
+            import React from '/node_modules/.vite/deps/react.js';
+            import ReactDOM from '/node_modules/.vite/deps/react-dom_client.js';
+            import { Toaster } from ${JSON.stringify(toastModule)};
+            import { AuthProvider } from '/src/context/AuthContext.tsx';
+            import { FinanceProvider, useFinance } from '/src/context/FinanceContext.tsx';
+            import { AddExpenseModal } from '/src/components/AddExpenseModal.tsx';
+            import '/src/index.css';
+
+            const h = React.createElement;
+            function ExpenseForm() {
+                const finance = useFinance();
+                const [open, setOpen] = React.useState(true);
+                return open && finance.user && !finance.loading
+                    ? h(AddExpenseModal, { onSave: finance.addExpense, onCancel: () => setOpen(false) })
+                    : null;
+            }
+            ReactDOM.createRoot(document.getElementById('root')).render(
+                h(AuthProvider, null, h(FinanceProvider, null, h(ExpenseForm), h(Toaster)))
+            );`,
+    }));
+    await page.goto('/?reimbursement=multi-tab');
+    const dialog = page.getByRole('dialog');
+    await dialog.getByRole('button', { name: 'Income', exact: true }).click();
+    await sourceTile(dialog, refund.name).click();
+    await fill(dialog, 'Reimbursement tab switch');
+    await tile(dialog, 'Travel').click();
+    await expect(tile(dialog, 'Travel')).toHaveCSS('background-color', green);
+
+    await dialog.getByRole('button', { name: 'Subscription', exact: true }).click();
+    await expect(dialog.getByText('Select Subscription to Pay', { exact: true })).toBeVisible();
+    await expect(dialog.getByPlaceholder('0.00')).toHaveValue('15');
+    await expect(accountField(dialog)).toHaveValue('account:checking');
+
+    const before = await snapshot(data);
+    const refusal = message(page, 'Please select a source or enter a category');
+    await dialog.getByRole('button', { name: 'Add Expense', exact: true }).click();
+    await expect.poll(async () => await refusal.isVisible() || !(await dialog.isVisible())).toBe(true);
+
+    const after = await snapshot(data);
+    expect(after[0], 'Submitting without a subscription must leave transactions unchanged').toEqual(before[0]);
+    await expect(refusal).toBeVisible();
+    await expect(dialog).toBeVisible();
+    expect(after).toEqual(before);
+    await expectMoney(data, 1000, 40, 0);
+    await page.screenshot({ path: info.outputPath('subscription-refuses-reimbursement-pick.png') });
+});
