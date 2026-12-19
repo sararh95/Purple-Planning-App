@@ -8,7 +8,7 @@ import { analyzeBudgetHealth, BudgetInsight, suggestCategories, CategorySuggesti
 import toast from 'react-hot-toast';
 import { dashboardBudgets } from '../../utils/dashboardData';
 import { cashAvailability } from '../../utils/cashAvailability';
-import { spendContribution, transactionMatchesBudget } from '../../../functions/src/budgetMatching';
+import { monthKeyOf, spendContribution, transactionMatchesBudget } from '../../../functions/src/budgetMatching';
 import { isLegacyMonthCarry } from '../../utils/budgetLogic';
 import { cardPaymentBreakdown } from '../../utils/spendingTotals';
 import { budgetDocId } from '../../utils/budgetId';
@@ -24,6 +24,7 @@ interface MonthEndWizardProps {
 
 type WizardStep = 'reconciliation' | 'income-audit' | 'credit-card-review' | 'financial-health' | 'budget-prep' | 'summary';
 type VarianceAction = MonthlyClosure['selectedAction'] | null;
+type BudgetPrepCard = BudgetInsight & { closingLimit: number; offersUpdate: boolean };
 const INVALID_ADJUSTMENT_MESSAGE = 'Go back to Financial Health and enter a valid amount or clear the adjustment.';
 
 const MonthEndWizard: React.FC<MonthEndWizardProps> = ({ month, onClose }) => {
@@ -71,7 +72,7 @@ const MonthEndWizard: React.FC<MonthEndWizardProps> = ({ month, onClose }) => {
     };
 
     // Budget Prep State
-    const [budgetInsights, setBudgetInsights] = useState<BudgetInsight[]>([]);
+    const [budgetInsights, setBudgetInsights] = useState<BudgetPrepCard[]>([]);
 
     const [budgetActionMap, setBudgetActionMap] = useState<Record<string, 'keep' | 'update' | 'custom'>>({});
     const [customTexts, setCustomTexts] = useState<Record<string, string>>({});
@@ -272,40 +273,38 @@ const MonthEndWizard: React.FC<MonthEndWizardProps> = ({ month, onClose }) => {
         } finally { setIsSaving(false); }
     };
 
-    const fetchHealthInsights = async () => {
+    const openBudgetPrep = async (retainChoices: boolean) => {
         setIsLoadingInsights(true);
+        setStep('budget-prep');
+        setEditingCategory(null);
+        setShowCustomError(false);
         try {
-            // Filter transactions for relevant period (e.g. current month)
-            const relevantTransactions = transactions.filter(t => {
-                const d = parseLocalDate(t.date);
-                return d >= startOfMonth && d <= endOfMonth;
-            });
+            const relevantTransactions = transactions.filter(row => monthKeyOf(row.date) === closureId);
 
-            // Filter budgets for the current month being closed
-            const year = month.getFullYear();
-            const m = String(month.getMonth() + 1).padStart(2, '0');
-            const closingMonthId = `${year}-${m}`;
+            // Preview keeps exact-name legacy eligibility, independent of the save selection.
             const currentBudgets = budgets.filter(b => {
-                // 1. Explicit match
-                if (b.month === closingMonthId) return true;
-
-                // 2. Legacy/Global (if no strict month set), but only if not overridden by a dated entry
+                if (b.month === closureId) return true;
                 if (!b.month) {
-                    const hasSpecificVersion = budgets.some(sb => sb.category === b.category && sb.month === closingMonthId);
+                    const hasSpecificVersion = budgets.some(sb => sb.category === b.category && sb.month === closureId);
                     return !hasSpecificVersion;
                 }
                 return false;
             });
 
-            const insights = await analyzeBudgetHealth(currentBudgets, relevantTransactions);
-            setBudgetInsights(insights);
-
-            // Default Action map: Keep everything unless Insight says otherwise?
-            // Actually, let's default to 'keep' so user explicitly opts in to changes.
-            const initialMap: Record<string, 'keep' | 'update'> = {};
-            insights.forEach(i => initialMap[i.categoryId] = 'keep');
-            setBudgetActionMap(initialMap);
-
+            const insights = await analyzeBudgetHealth(currentBudgets, relevantTransactions, undefined, incomeSources);
+            const cards = currentBudgets.map((budget, index) => {
+                const insight = insights[index];
+                const closingLimit = budget.limit;
+                const offersUpdate = Math.round(insight.suggestedLimit * 100) !== Math.round(closingLimit * 100);
+                return { ...insight, closingLimit, offersUpdate };
+            });
+            const categories = new Set(cards.map(card => card.categoryId));
+            setBudgetInsights(cards);
+            setBudgetActionMap(previous => Object.fromEntries(cards.map(card => {
+                const action = retainChoices ? previous[card.categoryId] : undefined;
+                return [card.categoryId, action === 'custom' || (action === 'update' && card.offersUpdate) ? action : 'keep'] as const;
+            })));
+            setCustomTexts(previous => Object.fromEntries(Object.entries(previous).filter(([category]) => categories.has(category))));
         } catch (error) {
             console.error("AI Analysis failed", error);
             toast.error("Failed to generate budget insights");
@@ -1118,11 +1117,11 @@ const MonthEndWizard: React.FC<MonthEndWizardProps> = ({ month, onClose }) => {
                                                             }`}
                                                     >
                                                         {budgetActionMap[insight.categoryId] === 'keep' && <span className="material-symbols-outlined text-[16px]">check_circle</span>}
-                                                        <span>Keep {formatCurrency(budgets.find(b => b.category === insight.categoryId)?.limit || 0)}</span>
+                                                        <span>Keep {formatCurrency(insight.closingLimit)}</span>
                                                     </button>
 
                                                     {/* UPDATE BUTTON (if relevant) */}
-                                                    {insight.suggestedLimit !== (budgets.find(b => b.category === insight.categoryId)?.limit || 0) && (
+                                                    {insight.offersUpdate && (
                                                         <button
                                                             onClick={() => {
                                                                 setBudgetActionMap(prev => ({ ...prev, [insight.categoryId]: 'update' }));
@@ -1165,7 +1164,7 @@ const MonthEndWizard: React.FC<MonthEndWizardProps> = ({ month, onClose }) => {
                                                                     setShowCustomError(false);
                                                                     setCustomTexts(prev => ({
                                                                         ...prev,
-                                                                        [insight.categoryId]: prev[insight.categoryId] || String(budgets.find(b => b.category === insight.categoryId)?.limit ?? 0),
+                                                                        [insight.categoryId]: prev[insight.categoryId] || String(insight.closingLimit),
                                                                     }));
                                                                     setBudgetActionMap(prev => ({ ...prev, [insight.categoryId]: 'custom' }));
                                                                 }}
@@ -1263,7 +1262,7 @@ const MonthEndWizard: React.FC<MonthEndWizardProps> = ({ month, onClose }) => {
                             if (step === 'budget-prep') setStep('financial-health');
                             if (step === 'summary') {
                                 setCloseProblem(null);
-                                setStep('budget-prep');
+                                void openBudgetPrep(true);
                             }
                         }}
                         disabled={step === 'reconciliation'}
@@ -1287,8 +1286,7 @@ const MonthEndWizard: React.FC<MonthEndWizardProps> = ({ month, onClose }) => {
                                 } else if (step === 'credit-card-review') {
                                     setStep('financial-health');
                                 } else if (step === 'financial-health') {
-                                    void fetchHealthInsights(); // Trigger AI analysis
-                                    setStep('budget-prep');
+                                    void openBudgetPrep(false);
                                 } else if (step === 'budget-prep') {
                                     void handlePrepareBudgets();
                                     // handlePrepareBudgets sets step to 'summary' on success

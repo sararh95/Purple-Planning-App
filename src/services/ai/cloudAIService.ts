@@ -1,8 +1,10 @@
 import { httpsCallable } from 'firebase/functions';
 import { functions } from '../../config/firebase';
 import { AI_ENABLED, AI_DISABLED_MESSAGE } from '../../config/features';
-import { Transaction, Subscription, Goal, Debt, Account, SinkingFund } from '../../types';
+import { Transaction, Subscription, Goal, Debt, Account, SinkingFund, Budget, IncomeSource } from '../../types';
 import { spendingTotals } from '../../utils/spendingTotals';
+import { isLegacyMonthCarry } from '../../utils/budgetLogic';
+import { normaliseCategory } from '../../../functions/src/budgetMatching';
 
 export interface Insight {
     type: 'warning' | 'opportunity' | 'kudos';
@@ -162,8 +164,6 @@ export const sendChatMessage = async (
 // =====================================================
 // AI Budget Analyst
 // =====================================================
-import { Budget } from '../../types';
-
 export interface BudgetInsight {
     categoryId: string; // matches Budget.category
     status: 'on_track' | 'over_budget' | 'under_budget';
@@ -172,90 +172,49 @@ export interface BudgetInsight {
     reason: string;
 }
 
-/**
- * Analyzes budget health based on recent spending trends.
- * Currently uses local heuristic logic (Micro-AI) but can be swapped for Cloud AI.
- */
+/** Recommends limits using the caller's closing-month transactions. */
 export const analyzeBudgetHealth = async (
     budgets: Budget[],
     transactions: Transaction[],
-    monthsLookback: number = 3
+    _monthsLookback: number = 3,
+    incomeSources: IncomeSource[] = [],
 ): Promise<BudgetInsight[]> => {
-    // 1. Group Transactions by Category for the lookback period
-    // In a real app, we'd filter by date range here. 
-    // For now, we assume passed transactions are relevance-filtered or we use all.
+    const reimbursementIds = new Set(incomeSources.filter(source => source.type === 'reimbursement').map(source => source.id));
+    const spendingByCategory = new Map<string, number>();
+    for (const row of transactions) {
+        if (isLegacyMonthCarry(row)) continue;
+        const isRefund = row.type === 'income' && (
+            Boolean(row.sourceDebtId) || row.isPlanRefund === true ||
+            (row.sourceId != null && reimbursementIds.has(row.sourceId))
+        );
+        if (row.type !== 'expense' && !isRefund) continue;
+        const category = normaliseCategory(row.category);
+        const amountCents = Math.round(row.amount * 100);
+        spendingByCategory.set(category, (spendingByCategory.get(category) ?? 0) + (isRefund ? -amountCents : amountCents));
+    }
 
-    const categorySpend: Record<string, number> = {};
-    const categoryCounts: Record<string, number> = {};
+    return budgets.map((budget): BudgetInsight => {
+        const netCents = spendingByCategory.get(normaliseCategory(budget.category)) ?? 0;
+        const limitCents = Math.round(budget.limit * 100);
+        const variance = (netCents - limitCents) / 100;
+        const roundedLimit = Math.max(0, Math.ceil(netCents / 1000) * 1000) / 100;
+        const categoryId = budget.category;
 
-    transactions.forEach(t => {
-        if (!categorySpend[t.category]) {
-            categorySpend[t.category] = 0;
-            categoryCounts[t.category] = 0;
+        if (100 * netCents > 110 * limitCents) {
+            const limitNote = limitCents === 0 ? 'limit is $0.00' : `${Math.round(100 * netCents / limitCents)}% of limit`;
+            return {
+                categoryId, variance, status: 'over_budget', suggestedLimit: roundedLimit,
+                reason: `You spent ${netCents / 100} this month (${limitNote}).`,
+            };
         }
-        categorySpend[t.category] += t.amount;
-        categoryCounts[t.category]++;
-    });
-
-    const insights: BudgetInsight[] = [];
-
-    budgets.forEach(budget => {
-        // Average Monthly Spend (Simple calculation for now)
-        // If transactions span multiple months, we should divide. 
-        // Let's assume the passed transactions are for the CURRENT month for accurate "Immediate" feedback
-        // Or if we want trend, we need "All Time" passed in.
-
-        // Let's implement "Current Month Reality Check":
-        const actualSpend = categorySpend[budget.category] || 0;
-        const diff = actualSpend - budget.limit;
-
-        // Thresholds
-        const overThreshold = budget.limit * 0.10; // 10% buffer
-        const underThreshold = budget.limit * 0.20; // 20% under
-
-        if (actualSpend > budget.limit + overThreshold) {
-            // Suggest Increase
-            // Round to nearest 10
-            const suggested = Math.ceil(actualSpend / 10) * 10;
-            insights.push({
-                categoryId: budget.category,
-                status: 'over_budget',
-                suggestedLimit: suggested,
-                variance: diff,
-                reason: `You spent ${budget.limit + diff} this month (${Math.round((actualSpend / budget.limit) * 100)}% of limit).`
-            });
-        } else if (actualSpend < budget.limit - underThreshold) {
-            // Suggest Decrease (maybe? Only for Wants)
-            if (budget.type === 'want') {
-                const suggested = Math.ceil(actualSpend / 10) * 10;
-                insights.push({
-                    categoryId: budget.category,
-                    status: 'under_budget',
-                    suggestedLimit: suggested,
-                    variance: diff,
-                    reason: `You consistently spend less than budgeted. Free up cash?`
-                });
-            } else {
-                insights.push({
-                    categoryId: budget.category,
-                    status: 'on_track',
-                    suggestedLimit: budget.limit,
-                    variance: diff,
-                    reason: 'On track.'
-                });
-            }
-        } else {
-            insights.push({
-                categoryId: budget.category,
-                status: 'on_track',
-                suggestedLimit: budget.limit,
-                variance: diff,
-                reason: 'On track.'
-            });
+        if (budget.type === 'want' && 100 * netCents < 80 * limitCents) {
+            return {
+                categoryId, variance, status: 'under_budget', suggestedLimit: roundedLimit,
+                reason: 'You consistently spend less than budgeted. Free up cash?',
+            };
         }
+        return { categoryId, variance, status: 'on_track', suggestedLimit: limitCents / 100, reason: 'On track.' };
     });
-
-    return insights;
 };
 
 // --- AI CATEGORIZATION (Phase 3) ---
