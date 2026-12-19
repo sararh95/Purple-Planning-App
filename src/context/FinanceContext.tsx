@@ -127,7 +127,7 @@ interface FinanceContextType extends FinanceState {
     projectedSafeToSpend: number;
     cashAvailabilityBreakdown: ReturnType<typeof cashAvailability>;
     addBNPLPlan: (debtId: string, plan: any) => Promise<boolean>;
-    updateBNPLPlan: (planId: string, currentProviderId: string, updates: Partial<BNPLPlan>, newProviderId?: string) => Promise<void>;
+    updateBNPLPlan: (planId: string, currentProviderId: string, updates: Partial<BNPLPlan>, newProviderId?: string) => Promise<boolean>;
     payBNPLInstallment: (debtId: string, planId: string, installmentId: string, paymentDate?: string, sourceAccountId?: string, sourceDebtId?: string) => Promise<WriteResult>;
     /**
      * Returns the goods: cancels what is still owed, and sends each payment back
@@ -1730,8 +1730,8 @@ const FinanceSession: React.FC<{ children: ReactNode }> = ({ children }) => {
     // with the modal (Sara, 2026-08-19). Both are in git history if it is ever
     // wanted: `git log -S migrateDebtToPlan`.
 
-    const updateBNPLPlan = async (planId: string, currentProviderId: string, updates: Partial<BNPLPlan>, newProviderId?: string) => {
-        if (!user) return;
+    const updateBNPLPlan = async (planId: string, currentProviderId: string, updates: Partial<BNPLPlan>, newProviderId?: string): Promise<boolean> => {
+        if (!user) return false;
 
         // CASE 1: Moving Providers
         if (newProviderId && newProviderId !== currentProviderId) {
@@ -1754,7 +1754,9 @@ const FinanceSession: React.FC<{ children: ReactNode }> = ({ children }) => {
 
                 // Recalculate BOTH -> Handled by Backend Trigger
                 toast.success("Plan moved successfully");
+                return true;
             }
+            return false;
         }
         // CASE 2: Same Provider Update
         else {
@@ -1783,6 +1785,7 @@ const FinanceSession: React.FC<{ children: ReactNode }> = ({ children }) => {
             });
             // Recalculate -> Handled by Backend Trigger
             toast.success("Plan updated");
+            return true;
         }
     };
 

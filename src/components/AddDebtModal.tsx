@@ -1,11 +1,11 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { X, CreditCard, Home, ShoppingBag, Wallet, ArrowLeft, GraduationCap } from 'lucide-react';
 import { useFinance } from '../context/FinanceContext';
-import { Debt, BNPLPlan, BNPLInstallment, Account } from '../types';
-import { addMonths, addDays, getTodayLocalDateString } from '../utils/dateUtils';
+import { Debt, BNPLPlan, Account } from '../types';
+import { addMonths, addDays, formatLocalDateString, getTodayLocalDateString, parseLocalDate } from '../utils/dateUtils';
 import { toFormInstallments, toStoredInstallments, InstallmentFormRow } from '../utils/bnplPlanForm';
 import { BnplPlanEditError } from '../utils/bnplPlanEdit';
-import { amortiseBnpl, BnplFrequency } from '../utils/bnplAmortisation';
+import { amortiseBnpl } from '../utils/bnplAmortisation';
 import toast from 'react-hot-toast';
 import Modal from './modals/Modal';
 
@@ -21,6 +21,43 @@ interface AddDebtModalProps {
 
 type DebtType = 'credit_card' | 'loan' | 'bnpl' | 'mortgage' | 'student_loan' | 'other';
 type Step = 'select_type' | 'standard_form' | 'bnpl_provider' | 'bnpl_plan';
+
+const emptyPlanTerms = () => ({
+    totalAmount: '',
+    installmentCount: '4',
+    frequency: 'bi-weekly',
+    startDate: getTodayLocalDateString(),
+    planApr: '0',
+    invalidAprInput: false,
+});
+
+type PlanTerms = ReturnType<typeof emptyPlanTerms>;
+type ScheduleDraft = {
+    installments: InstallmentFormRow[];
+    generatedFor: string | null;
+    impossibleSplit?: string;
+};
+
+const cents = (amount: number) => Math.round(amount * 100);
+
+function readAddPlanTerms(terms: PlanTerms) {
+    const { frequency, startDate } = terms;
+    const price = Number(terms.totalAmount);
+    const priceCents = cents(price);
+    const count = Number(terms.installmentCount);
+    const apr = Number(terms.planApr);
+    const aprCents = cents(apr);
+
+    if (!Number.isSafeInteger(priceCents) || priceCents < 1 || priceCents / 100 !== price) return null;
+    if (!Number.isInteger(count) || count < 1 || count > 24) return null;
+    if (frequency !== 'weekly' && frequency !== 'bi-weekly' && frequency !== 'monthly') return null;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(startDate) || formatLocalDateString(parseLocalDate(startDate)) !== startDate) return null;
+    if (terms.invalidAprInput || apr < 0 || apr > 100 || aprCents / 100 !== apr) return null;
+
+    // Compare parsed terms so changes such as 120 to 120.00 keep the draft.
+    const key = JSON.stringify([priceCents, count, frequency, startDate, aprCents]);
+    return { price, count, frequency, startDate, apr, key } as const;
+}
 
 const AddDebtModal: React.FC<AddDebtModalProps> = ({ isOpen, onClose, editingDebt, initialAccountId, initialProviderId, editingPlan }) => {
     const { debts, addDebt, updateDebt, editDebt, addBNPLPlan, updateBNPLPlan, allBNPLPlans } = useFinance();
@@ -51,20 +88,10 @@ const AddDebtModal: React.FC<AddDebtModalProps> = ({ isOpen, onClose, editingDeb
 
     // BNPL Plan form
     const [merchant, setMerchant] = useState('');
-    const [totalAmount, setTotalAmount] = useState('');
-    const [installmentCount, setInstallmentCount] = useState('4');
-    const [frequency, setFrequency] = useState<'bi-weekly' | 'weekly' | 'monthly'>('bi-weekly');
-    const [startDate, setStartDate] = useState(getTodayLocalDateString());
-    const [planApr, setPlanApr] = useState('0');
-    // Flexible installments state (ported from AddBNPLModal).
-    //
-    // BL-O106: `status` and `paidDate` are part of this state, not just of the
-    // stored plan. They used to be dropped on the way in and hard-coded to
-    // 'pending' on the way out, so saving an edit un-paid every installment.
-    // The two mappings live in `utils/bnplPlanForm` so the round trip can be
-    // unit-tested; the row shape comes from there too.
-    const [installments, setInstallments] = useState<InstallmentFormRow[]>([]);
-    const [isManualInstallments, setIsManualInstallments] = useState(false);
+    const [planTerms, setPlanTerms] = useState(emptyPlanTerms);
+    const { totalAmount, installmentCount, frequency, startDate, planApr } = planTerms;
+    const [scheduleDraft, setScheduleDraft] = useState<ScheduleDraft>({ installments: [], generatedFor: null });
+    const { installments } = scheduleDraft;
 
     // Student Loan form
     const [slDisbursementDate, setSlDisbursementDate] = useState(getTodayLocalDateString());
@@ -124,30 +151,19 @@ const AddDebtModal: React.FC<AddDebtModalProps> = ({ isOpen, onClose, editingDeb
 
             // Handle Editing BNPL Plan
             if (editingPlan) {
+                const { plan } = editingPlan;
                 setSelectedType('bnpl');
                 setSelectedProviderId(editingPlan.providerId);
-                setMerchant(editingPlan.plan.merchant);
-                // Spec C6: the form's "Total Amount" field is the PURCHASE
-                // PRICE — it is what `amortiseBnpl` is handed as principal. On
-                // an interest-bearing plan `plan.totalAmount` is the total of
-                // the payments instead, so loading it here would feed the
-                // interest back in as principal: a re-save would drop
-                // `principalAmount` (and with it the card's interest figure),
-                // and any regeneration would amortise 15% on top of the 15%
-                // already there, compounding on every edit.
-                setTotalAmount(String(editingPlan.plan.principalAmount ?? editingPlan.plan.totalAmount));
-                setInstallmentCount(String(editingPlan.plan.installments.length));
-                setFrequency(editingPlan.plan.frequency || 'bi-weekly');
-                setStartDate(editingPlan.plan.startDate || getTodayLocalDateString());
-                setPlanApr(String(editingPlan.plan.apr || 0));
-
-                // Load existing installments.
-                //
-                // BL-O106: `status` and `paidDate` come along. Without them the
-                // form had no idea which installments were already paid, and
-                // handlePlanSubmit rebuilt the whole array as 'pending'.
-                setInstallments(toFormInstallments(editingPlan.plan.installments));
-                setIsManualInstallments(true); // Don't auto-regenerate immediately
+                setMerchant(plan.merchant);
+                setPlanTerms({
+                    totalAmount: String(plan.principalAmount ?? plan.totalAmount),
+                    installmentCount: String(plan.installments.length),
+                    frequency: plan.frequency || 'bi-weekly',
+                    startDate: plan.startDate || getTodayLocalDateString(),
+                    planApr: String(plan.apr ?? 0),
+                    invalidAprInput: false,
+                });
+                setScheduleDraft({ installments: toFormInstallments(plan.installments), generatedFor: null });
                 setStep('bnpl_plan');
             }
         }
@@ -171,14 +187,8 @@ const AddDebtModal: React.FC<AddDebtModalProps> = ({ isOpen, onClose, editingDeb
         setProviderCreditLimit('');
         setSelectedProviderId(null);
         setMerchant('');
-        setTotalAmount('');
-        setInstallmentCount('4');
-        setFrequency('bi-weekly');
-        setStartDate(getTodayLocalDateString());
-        // ... existing reset logic
-        setPlanApr('0');
-        setInstallments([]);
-        setIsManualInstallments(false);
+        setPlanTerms(emptyPlanTerms());
+        setScheduleDraft({ installments: [], generatedFor: null });
         setSlDisbursementDate(getTodayLocalDateString());
         setSlGraduationDate('');
         setSlStatus('in_school');
@@ -194,99 +204,49 @@ const AddDebtModal: React.FC<AddDebtModalProps> = ({ isOpen, onClose, editingDeb
         onClose();
     };
 
-    // Generate installments when plan details change
-    const generateInstallments = () => {
-        if (isManualInstallments) return; // Don't overwrite if user is editing manually needed? 
-        // Actually, logic from BNPLModal overwrites unless we check specific conditions, 
-        // but here we want to allow auto-calc until user touches individual rows?
-        // For simplicity, we regenerate if key fields change, unless we are in "edit mode" for a plan and haven't touched parameters?
-        // Let's stick to simple regeneration for now, but respect edits if we built a "locked" flag.
+    const addTerms = editingPlan ? null : readAddPlanTerms(planTerms);
+    const canAddPlan = addTerms !== null && addTerms.key === scheduleDraft.generatedFor;
 
-        // Better logic: Always regenerate based on current params. User edits update state. 
-        // If params change, we regenerate.
+    const handlePlanTermChange = (field: Exclude<keyof PlanTerms, 'invalidAprInput'>, value: string, invalidAprInput = false) => {
+        if (editingPlan) return;
+        const nextTerms = {
+            ...planTerms,
+            [field]: value,
+            invalidAprInput: field === 'planApr' ? invalidAprInput : planTerms.invalidAprInput,
+        };
+        setPlanTerms(nextTerms);
 
-        const count = parseInt(installmentCount) || 4;
-        const total = parseFloat(totalAmount) || 0;
+        const terms = readAddPlanTerms(nextTerms);
+        if (!terms || terms.key === scheduleDraft.generatedFor || terms.key === scheduleDraft.impossibleSplit) return;
 
-        // BL-O118 / spec C6: `apr` was collected here, written to the plan, and
-        // read by nothing — so a 15% Affirm plan was scheduled as four equal
-        // slices of the sticker price and cost the user nothing in the model.
-        // `amortiseBnpl` is the even split when apr is 0 (there is a test
-        // pinning that), so the zero-rate path is unchanged.
-        const schedule = amortiseBnpl(total, parseFloat(planApr) || 0, count, frequency as BnplFrequency);
-
-        const newInstallments = [];
-        for (let i = 0; i < count; i++) {
-            // Stay in local-date space end to end. The previous form parsed
-            // YYYY-MM-DD with `new Date()` (UTC), mutated with setDate()
-            // (local), then formatted with toISOString() (UTC). Those two UTC
-            // conversions only cancel while the offset holds, so every
-            // weekly/bi-weekly date after a DST change came out a day early.
-            let dueDate: string;
-            if (frequency === 'bi-weekly') {
-                dueDate = addDays(startDate, i * 14);
-            } else if (frequency === 'weekly') {
-                dueDate = addDays(startDate, i * 7);
-            } else {
-                // Monthly
-                dueDate = addMonths(startDate, i);
-            }
-
-            newInstallments.push({
-                id: crypto.randomUUID(), // Temp ID
-                amount: (schedule.amounts[i] ?? 0).toFixed(2),
-                dueDate,
-                status: 'pending' as const
-            });
+        const { amounts } = amortiseBnpl(terms.price, terms.apr, terms.count, terms.frequency);
+        if (amounts.some(amount => !Number.isFinite(amount) || cents(amount) < 1)) {
+            setScheduleDraft({ ...scheduleDraft, impossibleSplit: terms.key });
+            return;
         }
-        setInstallments(newInstallments);
+
+        const rows = amounts.map((amount, index): InstallmentFormRow => {
+            const dueDate = terms.frequency === 'monthly'
+                ? addMonths(terms.startDate, index)
+                : addDays(terms.startDate, index * (terms.frequency === 'weekly' ? 7 : 14));
+            return { id: crypto.randomUUID(), amount: amount.toFixed(2), dueDate, status: 'pending' };
+        });
+        setScheduleDraft({ installments: rows, generatedFor: terms.key });
     };
 
-    // Spec C6: what the schedule on screen actually adds up to, and how much of
-    // that is interest. Read off the generated rows so the preview cannot drift
-    // from the schedule the user is looking at.
-    const planPayablePreview = Math.round(
-        installments.reduce((sum, i) => sum + (parseFloat(i.amount) || 0), 0) * 100
-    ) / 100;
-    const planInterestPreview = Math.round(
-        (planPayablePreview - (parseFloat(totalAmount) || 0)) * 100
-    ) / 100;
+    // Preview and save use the same sum of the draft payments.
+    const payableCents = installments.reduce((sum, row) => sum + cents(Number(row.amount) || 0), 0);
+    const planPayablePreview = payableCents / 100;
+    const planInterestPreview = (payableCents - cents(Number(totalAmount) || 0)) / 100;
 
     const handleInstallmentChange = (idx: number, field: 'amount' | 'dueDate', value: string) => {
-        // BL-O106: a paid installment is settled history — its amount is what
-        // the cascade already subtracted from the plan's remainingBalance, and
-        // its date is what the linked transaction carries. Editing either here
-        // would put the two out of step with no way back. The inputs are
-        // disabled for paid rows; this is the guard behind them.
+        // Paid installments still describe the linked payment and its balance change.
         if (installments[idx]?.status === 'paid') return;
-
-        setIsManualInstallments(true); // Lock auto-generation
-        const updated = [...installments];
-        if (field === 'amount') updated[idx].amount = value;
-        if (field === 'dueDate') updated[idx].dueDate = value;
-        setInstallments(updated);
+        setScheduleDraft({
+            ...scheduleDraft,
+            installments: installments.map((row, index) => index === idx ? { ...row, [field]: value } : row),
+        });
     };
-
-    React.useEffect(() => {
-        // Only auto-generate if we are not editing an existing plan's loaded installments 
-        // OR if the user changes parameters (which implies they want recalculation)
-        // Check if we just loaded an editingPlan (handled in other useEffect)
-
-        if (step === 'bnpl_plan' && totalAmount && installmentCount && !isManualInstallments) {
-            generateInstallments();
-        }
-        // If parameters change, we might want to reset manual flag? 
-        // For now, let's say if Total Amount changes, we MUST regenerate.
-        // planApr is in here because it now changes the AMOUNTS, not just a
-        // stored field — before C6 it was inert and its absence cost nothing.
-    }, [totalAmount, installmentCount, frequency, startDate, step, planApr]);
-
-    // Reset manual flag if total amount changes (user assumes re-calc)
-    useEffect(() => {
-        if (!editingPlan) {
-            setIsManualInstallments(false);
-        }
-    }, [totalAmount]);
 
     const handleTypeSelect = (type: DebtType) => {
         setSelectedType(type);
@@ -408,69 +368,48 @@ const AddDebtModal: React.FC<AddDebtModalProps> = ({ isOpen, onClose, editingDeb
             return;
         }
 
-        const total = parseFloat(totalAmount);
-
-        // BL-O106: keep each row's own id, status and paidDate.
-        //
-        // This used to mint `inst-${Date.now()}-${idx}` for every row and set
-        // them all 'pending'. Two separate losses on one Save: paid
-        // installments became payable again (and were re-counted into the
-        // provider's minPayment by onBNPLPlanWrite, while remainingBalance was
-        // deliberately preserved — so the plan owed less than it advertised as
-        // due), and the new ids orphaned the `linkedInstallmentId` on every
-        // transaction already logged against them.
-        const planInstallments: BNPLInstallment[] = toStoredInstallments(installments);
-
-        // Spec C6. On an interest-bearing plan the plan's `totalAmount` is the
-        // total of the PAYMENTS, not the price of the item, and this is not a
-        // cosmetic choice: `onTransactionWrite` decrements `remainingBalance` by
-        // each payment as it is made, so the opening figure has to be the sum of
-        // those payments or the plan can never land on zero. The purchase price
-        // survives as `principalAmount`, which is what lets the card show how
-        // much of the plan is interest. At 0% the two are the same number and
-        // `principalAmount` is left off entirely.
-        const scheduledTotal = planInstallments.reduce((sum, i) => sum + (i.amount || 0), 0);
-        const payable = Math.round(scheduledTotal * 100) / 100;
-        const hasInterest = payable > total + 0.005;
-
-        const newPlan: BNPLPlan = {
-            id: editingPlan?.plan.id || planCommandId.current,
-            merchant,
-            totalAmount: payable,
-            remainingBalance: editingPlan ? editingPlan.plan.remainingBalance : payable,
-            installments: planInstallments,
-            frequency,
-            startDate,
-            // Same clobber-on-save shape as the installments above: a stored
-            // status is preserved, and only a genuinely new plan starts active.
-            status: editingPlan ? (editingPlan.plan.status || 'active') : 'active',
-            // BL-O122: `userId: 'temp'` used to sit here, commented "Will be
-            // overwritten by context". addBNPLPlan does overwrite it; the EDIT
-            // path (updateBNPLPlan → updateDoc) did not, so saving an edit wrote
-            // the literal string 'temp' onto the plan and it fell out of the
-            // collection-group query (`where userId == uid`) — vanishing from
-            // the dashboard, the calendar, the obligations card and
-            // Safe-to-Spend, while still sitting in the subcollection.
-            // The uid is the context's to stamp, so this no longer sends one.
-            apr: parseFloat(planApr) || 0,
-            ...(hasInterest ? { principalAmount: total } : {}),
-        };
+        const planInstallments = toStoredInstallments(installments);
 
         setIsSubmitting(true);
         try {
             if (editingPlan) {
-                // UPDATE Existing Plan
-                await updateBNPLPlan(
-                    editingPlan.plan.id,
-                    selectedProviderId,
-                    newPlan,
-                    selectedProviderId // Assuming no provider change for now
-                );
-                toast.success(`${merchant} plan updated!`);
+                const { plan } = editingPlan;
+                const originalRows = new Map(plan.installments.map(row => [row.id, row]));
+                const amountChanged = planInstallments.some(row => {
+                    const original = originalRows.get(row.id);
+                    return original && cents(original.amount) !== cents(row.amount);
+                });
+                const scheduleChanged = amountChanged || planInstallments.length !== originalRows.size
+                    || planInstallments.some(row => originalRows.get(row.id)?.dueDate !== row.dueDate);
+
+                // A rename should use the schedule from the save transaction.
+                const updates: Partial<BNPLPlan> = { merchant };
+                if (scheduleChanged) {
+                    updates.installments = planInstallments;
+                    if (plan.principalAmount === undefined && amountChanged && payableCents !== cents(plan.totalAmount)) {
+                        updates.principalAmount = plan.totalAmount;
+                    }
+                }
+
+                if (!await updateBNPLPlan(plan.id, selectedProviderId, updates)) {
+                    toast.error('Sign in to save this plan.');
+                    return;
+                }
             } else {
-                // ADD New Plan
+                if (!addTerms || !canAddPlan) return;
+                const newPlan: BNPLPlan = {
+                    id: planCommandId.current,
+                    merchant,
+                    totalAmount: planPayablePreview,
+                    remainingBalance: planPayablePreview,
+                    installments: planInstallments,
+                    frequency: addTerms.frequency,
+                    startDate: addTerms.startDate,
+                    apr: addTerms.apr,
+                    status: 'active',
+                    ...(payableCents !== cents(addTerms.price) ? { principalAmount: addTerms.price } : {}),
+                };
                 if (!await addBNPLPlan(selectedProviderId, newPlan)) return;
-                // toast is handled in context
             }
             handleClose();
         } catch (error) {
@@ -903,8 +842,11 @@ const AddDebtModal: React.FC<AddDebtModalProps> = ({ isOpen, onClose, editingDeb
                                         <input
                                             type="number"
                                             value={totalAmount}
-                                            onChange={(e) => setTotalAmount(e.target.value)}
+                                            onChange={(e) => handlePlanTermChange('totalAmount', e.target.value)}
                                             placeholder="499.00"
+                                            min="0.01"
+                                            step="0.01"
+                                            readOnly={!!editingPlan}
                                             required
                                             className="w-full pl-8 pr-4 py-3 rounded-xl bg-[var(--color-background-light)] border border-[var(--color-surface-border)] text-[var(--color-text-main)] focus:border-primary focus:outline-none"
                                         />
@@ -915,10 +857,12 @@ const AddDebtModal: React.FC<AddDebtModalProps> = ({ isOpen, onClose, editingDeb
                                     <input
                                         type="number"
                                         value={installmentCount}
-                                        onChange={(e) => setInstallmentCount(e.target.value)}
+                                        onChange={(e) => handlePlanTermChange('installmentCount', e.target.value)}
                                         placeholder="4"
                                         min="1"
                                         max="24"
+                                        readOnly={!!editingPlan}
+                                        required
                                         className="w-full px-4 py-3 rounded-xl bg-[var(--color-background-light)] border border-[var(--color-surface-border)] text-[var(--color-text-main)] focus:border-primary focus:outline-none"
                                     />
                                 </div>
@@ -929,7 +873,8 @@ const AddDebtModal: React.FC<AddDebtModalProps> = ({ isOpen, onClose, editingDeb
                                     <label className="block text-xs font-bold text-[var(--color-text-muted)] mb-2 uppercase">Frequency</label>
                                     <select
                                         value={frequency}
-                                        onChange={(e) => setFrequency(e.target.value as any)}
+                                        onChange={(e) => handlePlanTermChange('frequency', e.target.value)}
+                                        disabled={!!editingPlan}
                                         className="w-full px-4 py-3 rounded-xl bg-[var(--color-background-light)] border border-[var(--color-surface-border)] text-[var(--color-text-main)] focus:border-primary focus:outline-none"
                                     >
                                         <option value="bi-weekly">Bi-weekly</option>
@@ -942,19 +887,14 @@ const AddDebtModal: React.FC<AddDebtModalProps> = ({ isOpen, onClose, editingDeb
                                     <input
                                         type="date"
                                         value={startDate}
-                                        onChange={(e) => setStartDate(e.target.value)}
+                                        onChange={(e) => handlePlanTermChange('startDate', e.target.value)}
+                                        readOnly={!!editingPlan}
+                                        required
                                         className="w-full px-4 py-3 rounded-xl bg-[var(--color-background-light)] border border-[var(--color-surface-border)] text-[var(--color-text-main)] focus:border-primary focus:outline-none"
                                     />
                                 </div>
                             </div>
 
-                            {/*
-                              * Spec C6. There was no APR input on this form at
-                              * all — `planApr` could only ever be set by loading
-                              * an existing plan, so `apr` was write-only state
-                              * that nothing could put a value into and nothing
-                              * read. The amortisation is unreachable without it.
-                              */}
                             <div className="grid grid-cols-2 gap-4">
                                 <div>
                                     <label className="block text-xs font-bold text-[var(--color-text-muted)] mb-2 uppercase">
@@ -963,11 +903,12 @@ const AddDebtModal: React.FC<AddDebtModalProps> = ({ isOpen, onClose, editingDeb
                                     <input
                                         type="number"
                                         value={planApr}
-                                        onChange={(e) => setPlanApr(e.target.value)}
+                                        onInput={(e) => handlePlanTermChange('planApr', e.currentTarget.value, e.currentTarget.validity.badInput)}
                                         placeholder="0"
                                         min="0"
                                         max="100"
                                         step="0.01"
+                                        readOnly={!!editingPlan}
                                         className="w-full px-4 py-3 rounded-xl bg-[var(--color-background-light)] border border-[var(--color-surface-border)] text-[var(--color-text-main)] focus:border-primary focus:outline-none"
                                     />
                                 </div>
@@ -986,7 +927,17 @@ const AddDebtModal: React.FC<AddDebtModalProps> = ({ isOpen, onClose, editingDeb
                                 )}
                             </div>
 
-                            {/* Installment Preview */}
+                            {editingPlan && (
+                                <p className="text-xs text-[var(--color-text-muted)]">
+                                    To change these plan terms, delete this plan and add it again.
+                                </p>
+                            )}
+                            {addTerms && addTerms.key === scheduleDraft.impossibleSplit && (
+                                <p role="alert" className="text-xs text-red-600 dark:text-red-400">
+                                    Each payment must be at least $0.01. Increase the total amount or choose fewer payments.
+                                </p>
+                            )}
+
                             {/* Editable Installment Preview */}
                             {installments.length > 0 && (
                                 <div className="space-y-2">
@@ -1017,6 +968,7 @@ const AddDebtModal: React.FC<AddDebtModalProps> = ({ isOpen, onClose, editingDeb
                                                         type="date"
                                                         value={inst.dueDate}
                                                         disabled={isPaid}
+                                                        required={!editingPlan}
                                                         onChange={e => handleInstallmentChange(idx, 'dueDate', e.target.value)}
                                                         className={`w-28 px-2 py-1.5 border rounded-lg text-xs font-bold ${inputClass}`}
                                                     />
@@ -1026,6 +978,9 @@ const AddDebtModal: React.FC<AddDebtModalProps> = ({ isOpen, onClose, editingDeb
                                                             type="number"
                                                             value={inst.amount}
                                                             disabled={isPaid}
+                                                            step="0.01"
+                                                            min={editingPlan ? undefined : '0.01'}
+                                                            required={!editingPlan}
                                                             onChange={e => handleInstallmentChange(idx, 'amount', e.target.value)}
                                                             className={`w-full pl-5 pr-2 py-1.5 border rounded-lg text-xs font-bold text-right ${inputClass}`}
                                                         />
@@ -1049,16 +1004,14 @@ const AddDebtModal: React.FC<AddDebtModalProps> = ({ isOpen, onClose, editingDeb
                                     <div className="flex justify-between items-center px-2">
                                         <span className="text-xs font-bold text-[var(--color-text-muted)]">Total:</span>
                                         {(() => {
-                                            const sum = installments.reduce((acc, i) => acc + (parseFloat(i.amount) || 0), 0);
-                                            const target = parseFloat(totalAmount) || 0;
-                                            const diff = Math.round((sum - target) * 100) / 100;
+                                            const diff = planInterestPreview;
                                             const isMatch = Math.abs(diff) < 0.01;
                                             const exceeds = diff > 0;
 
                                             return (
                                                 <div className="flex items-center gap-2">
                                                     <span className={`text-xs font-bold ${isMatch ? 'text-emerald-500' : exceeds ? 'text-red-500' : 'text-amber-500'}`}>
-                                                        ${sum.toFixed(2)}
+                                                        ${planPayablePreview.toFixed(2)}
                                                     </span>
                                                     {!isMatch && (
                                                         <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded ${exceeds ? 'bg-red-100 text-red-600 dark:bg-red-500/10' : 'bg-amber-100 text-amber-600 dark:bg-amber-500/10'}`}>
@@ -1074,7 +1027,8 @@ const AddDebtModal: React.FC<AddDebtModalProps> = ({ isOpen, onClose, editingDeb
 
                             <button
                                 type="submit"
-                                className="w-full py-3 rounded-xl bg-pink-500 hover:bg-pink-600 text-white font-bold transition-colors mt-4"
+                                disabled={!editingPlan && !canAddPlan}
+                                className="w-full py-3 rounded-xl bg-pink-500 hover:bg-pink-600 text-white font-bold transition-colors mt-4 disabled:cursor-not-allowed disabled:opacity-50"
                             >
                                 {editingPlan ? 'Update Plan' : 'Add Plan'}
                             </button>
