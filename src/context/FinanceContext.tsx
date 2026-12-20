@@ -14,6 +14,7 @@ import {
     debtSchema,
     debtFieldsSchema,
     incomeSourceSchema,
+    legacyZeroInvoiceSchema,
     sinkingFundSchema,
     loanAllocationSchema,
     bnplPlanSchema,
@@ -1172,8 +1173,14 @@ const FinanceSession: React.FC<{ children: ReactNode }> = ({ children }) => {
             await runTransaction(db, async transaction => {
                 const snapshot = await transaction.get(ref);
                 if (!snapshot.exists()) throw new Error('Income source no longer exists');
-                const invoices = change(snapshot.data().pendingInvoices || []);
-                const validated = incomeSourceSchema.shape.pendingInvoices.parse(invoices);
+                const existing: Invoice[] = snapshot.data().pendingInvoices || [];
+                const invoices = change(existing);
+                const invoiceSchema = incomeSourceSchema.shape.pendingInvoices.unwrap().element;
+                const validated = invoices.map(invoice => {
+                    const storedZero = invoice.amount === 0 &&
+                        existing.some(saved => saved.id === invoice.id && saved.amount === 0);
+                    return (storedZero ? legacyZeroInvoiceSchema : invoiceSchema).parse(invoice);
+                });
                 transaction.update(ref, { pendingInvoices: validated });
             });
             return true;
@@ -1183,8 +1190,12 @@ const FinanceSession: React.FC<{ children: ReactNode }> = ({ children }) => {
         }
     };
 
-    const addInvoice = (sourceId: string, invoice: Omit<Invoice, 'id'>, invoiceId: string = crypto.randomUUID()) =>
-        mutateInvoices(sourceId, invoices => invoices.some(i => i.id === invoiceId) ? invoices : [...invoices, { ...invoice, id: invoiceId, status: 'pending' }]);
+    const addInvoice = (sourceId: string, invoice: Omit<Invoice, 'id'>, invoiceId: string = crypto.randomUUID()) => {
+        const { amount, description, dueDate } = invoice;
+        return mutateInvoices(sourceId, invoices => invoices.some(i => i.id === invoiceId) ? invoices : [
+            ...invoices, { id: invoiceId, amount, description, dueDate, status: 'pending' },
+        ]);
+    };
     const payInvoice = async (sourceId: string, invoiceId: string, date: string, sourceAccountId?: string): Promise<WriteResult> => {
         if (!user) return { ok: false, reason: 'write-failed' };
         if (isMonthLocked(date)) {
@@ -1210,7 +1221,7 @@ const FinanceSession: React.FC<{ children: ReactNode }> = ({ children }) => {
                 })));
                 transaction.set(paymentRef, row);
                 transaction.update(sourceRef, { lastReceived: date, pendingInvoices: source.pendingInvoices!.map(i =>
-                    i.id === invoiceId ? { ...i, status: 'paid', transactionId: id, paidDate: date } : i) });
+                    i.id === invoiceId ? { ...i, status: 'paid', paidAmount: row.amount, transactionId: id, paidDate: date } : i) });
             });
             return { ok: true };
         } catch {
