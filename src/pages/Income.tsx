@@ -617,7 +617,11 @@ const IncomeScreen: React.FC = () => {
                                                             </button>
                                                             <button
                                                                 onClick={() => {
-                                                                    if (window.confirm('Delete this income source?')) {
+                                                                    const unpaidCount = source.pendingInvoices?.filter(inv => inv.status !== 'paid').length ?? 0;
+                                                                    const disclosure = unpaidCount === 0
+                                                                        ? 'No unpaid invoices will be deleted.'
+                                                                        : `This also deletes ${unpaidCount} unpaid invoice${unpaidCount === 1 ? '' : 's'}.`;
+                                                                    if (window.confirm(`Delete this income source? ${disclosure}`)) {
                                                                         deleteIncomeSource(source.id);
                                                                     }
                                                                     setOpenMenuId(null);
