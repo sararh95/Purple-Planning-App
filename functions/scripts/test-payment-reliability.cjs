@@ -101,18 +101,75 @@ test('principal and total reconcile atomically through retry and correction', as
 test('invoice correction and deletion reconcile its paid state with the deposit', async () => {
     const f = await fixture('invoice');
     const source = f.root.collection('incomeSources').doc('gig');
-    await source.set({ name: 'Synthetic gig', pendingInvoices: [{ id: 'invoice', amount: 100, description: 'Synthetic invoice', dueDate: '2026-09-14', status: 'paid', transactionId: 'payment' }] });
+    const invoice = { id: 'invoice', amount: 100, description: 'Synthetic invoice', dueDate: '2026-09-14' };
+    await source.set({ name: 'Synthetic gig', pendingInvoices: [{ ...invoice, status: 'paid', transactionId: 'payment' }] });
     const row = { amount: 100, type: 'income', category: 'Gig', date: '2026-09-14', sourceId: 'gig', linkedInvoiceId: 'invoice', sourceAccountId: 'cash' };
     await onTransactionWrite.run(await f.write(row));
     const correction = await f.write({ ...row, amount: 150, date: '2026-09-15' });
-    await onTransactionWrite.run(correction);
-    assert.equal((await source.get()).data().pendingInvoices[0].amount, 150);
-    assert.equal((await source.get()).data().pendingInvoices[0].paidDate, '2026-09-15');
+    for (const event of [correction, correction]) {
+        await onTransactionWrite.run(event);
+        assert.equal((await f.account.get()).data().balance, 1150);
+        const saved = (await source.get()).data().pendingInvoices[0];
+        assert.equal(saved.amount, 100, 'the corrected deposit keeps the billed amount');
+        assert.deepEqual(saved, { ...invoice, status: 'paid', paidAmount: 150, paidDate: '2026-09-15', transactionId: 'payment' });
+    }
+    for (const event of [await f.write(null), correction]) {
+        await onTransactionWrite.run(event);
+        assert.equal((await f.account.get()).data().balance, 1000);
+        assert.deepEqual((await source.get()).data().pendingInvoices[0], { ...invoice, status: 'pending' });
+    }
+});
+
+test('invoice sums only its matching deposits in cents and follows the latest remaining deposit', async () => {
+    const f = await fixture('invoice-multiple-deposits');
+    const source = f.root.collection('incomeSources').doc('gig');
+    const invoice = { id: 'invoice', amount: 125, description: 'Synthetic invoice', dueDate: '2026-09-14', status: 'pending' };
+    const sibling = { ...invoice, id: 'sibling', amount: 42, status: 'paid', paidAmount: 37, paidDate: '2026-09-10', transactionId: 'older-payment' };
+    await source.set({ pendingInvoices: [invoice, sibling] });
+    const first = { amount: 0.10, type: 'income', category: 'Gig', date: '2026-09-14', sourceId: 'gig', linkedInvoiceId: 'invoice' };
+    const second = { ...first, amount: 0.20, date: '2026-09-15' };
+    const later = f.root.collection('transactions').doc('later');
+    const assertInvoices = async expected => {
+        assert.deepEqual((await source.get()).data().pendingInvoices, [expected, sibling]);
+    };
+    await onTransactionWrite.run(await f.write(first));
+    assert.deepEqual((await source.get()).data().pendingInvoices[1], sibling);
+    const laterEvent = await f.write(second, later);
+    await onTransactionWrite.run(laterEvent);
+    const both = { ...invoice, status: 'paid', paidAmount: 0.30, paidDate: second.date, transactionId: later.id };
+    await assertInvoices(both);
+    for (const [id, unrelated] of [
+        ['other-source', { ...first, sourceId: 'another-gig', amount: 1, date: '2026-09-16' }],
+        ['other-invoice', { ...first, linkedInvoiceId: 'another-invoice', amount: 2, date: '2026-09-17' }],
+        ['expense', { ...first, type: 'expense', amount: 3, date: '2026-09-18' }],
+    ]) {
+        await onTransactionWrite.run(await f.write(unrelated, f.root.collection('transactions').doc(id)));
+        await assertInvoices(both);
+        await onTransactionWrite.run(laterEvent);
+        await assertInvoices(both);
+    }
+    await onTransactionWrite.run(await f.write(null, later));
+    await assertInvoices({ ...invoice, status: 'paid', paidAmount: 0.10, paidDate: first.date, transactionId: f.tx.id });
     await onTransactionWrite.run(await f.write(null));
-    await onTransactionWrite.run(correction);
-    assert.equal((await source.get()).data().pendingInvoices[0].status, 'pending');
-    assert.equal((await source.get()).data().pendingInvoices[0].transactionId, undefined);
+    await assertInvoices(invoice);
+});
+
+test('invoice downward corrections keep the billed amount and a zero deposit keeps it paid', async () => {
+    const f = await fixture('invoice-downward-corrections');
+    const source = f.root.collection('incomeSources').doc('gig');
+    const invoice = { id: 'invoice', amount: 100, description: 'Synthetic invoice', dueDate: '2026-09-14', status: 'pending' };
+    await source.set({ pendingInvoices: [invoice] });
+    const row = { amount: 100, type: 'income', category: 'Gig', date: '2026-09-14', sourceId: 'gig', linkedInvoiceId: 'invoice', sourceAccountId: 'cash' };
+    for (const [amount, cash] of [[100, 1100], [60, 1060], [0, 1000]]) {
+        await onTransactionWrite.run(await f.write({ ...row, amount }));
+        assert.equal((await f.account.get()).data().balance, cash);
+        assert.deepEqual((await source.get()).data().pendingInvoices[0], {
+            ...invoice, status: 'paid', paidAmount: amount, paidDate: row.date, transactionId: f.tx.id,
+        });
+    }
+    await onTransactionWrite.run(await f.write(null));
     assert.equal((await f.account.get()).data().balance, 1000);
+    assert.deepEqual((await source.get()).data().pendingInvoices[0], invoice);
 });
 
 for (const deleteFirst of [false, true]) test(`invoice create and delete before first reconciliation, delete delivered first=${deleteFirst}`, async () => {
@@ -134,14 +191,42 @@ for (const deleteFirst of [false, true]) test(`invoice create and delete before 
 for (const deleted of [true, false]) test(`transient invoice relinks reconcile every companion, deleted=${deleted}`, async () => {
     const f = await fixture(`invoice-transient-${deleted}`);
     const source = f.root.collection('incomeSources').doc('gig');
-    await source.set({ pendingInvoices: ['a', 'b'].map(id => ({ id, amount: 100, status: 'paid', transactionId: 'payment' })) });
+    const a = { id: 'a', amount: 125, description: 'Bill A', dueDate: '2026-09-14', status: 'pending' };
+    const b = { id: 'b', amount: 175, description: 'Bill B', dueDate: '2026-09-15', status: 'pending' };
+    await source.set({ pendingInvoices: [a, b].map((invoice, index) => ({
+        ...invoice, status: 'paid', paidAmount: 75 + index, paidDate: '2026-09-10', transactionId: 'payment',
+    })) });
     const row = { amount: 100, type: 'income', category: 'Gig', date: '2026-09-14', sourceId: 'gig', linkedInvoiceId: 'a', sourceAccountId: 'cash' };
     const created = await f.write(row);
     const relinked = await f.write({ ...row, linkedInvoiceId: 'b' });
     const last = await f.write(deleted ? null : row);
-    for (const event of [created, relinked, last, relinked]) await onTransactionWrite.run(event);
-    assert.deepEqual((await source.get()).data().pendingInvoices.map(row => row.status), [deleted ? 'pending' : 'paid', 'pending']);
-    assert.equal((await f.account.get()).data().balance, deleted ? 1000 : 1100);
+    await onTransactionWrite.run(created);
+    await onTransactionWrite.run(relinked);
+    for (const event of [last, relinked]) {
+        await onTransactionWrite.run(event);
+        const currentA = deleted ? a : { ...a, status: 'paid', paidAmount: 100, paidDate: row.date, transactionId: f.tx.id };
+        assert.equal((await f.account.get()).data().balance, deleted ? 1000 : 1100);
+        assert.deepEqual((await source.get()).data().pendingInvoices, [currentA, b]);
+    }
+});
+
+test('invoice move transfers payment fields between bills and an old create leaves the move intact', async () => {
+    const f = await fixture('invoice-delivered-move');
+    const source = f.root.collection('incomeSources').doc('gig');
+    const a = { id: 'a', amount: 125, description: 'Bill A', dueDate: '2026-09-14', status: 'pending' };
+    const b = { id: 'b', amount: 175, description: 'Bill B', dueDate: '2026-09-15', status: 'pending' };
+    await source.set({ pendingInvoices: [a, b] });
+    const row = { amount: 100, type: 'income', category: 'Gig', date: '2026-09-14', sourceId: 'gig', linkedInvoiceId: 'a', sourceAccountId: 'cash' };
+    const paid = { status: 'paid', paidAmount: 100, paidDate: row.date, transactionId: f.tx.id };
+    const created = await f.write(row);
+    await onTransactionWrite.run(created);
+    assert.equal((await f.account.get()).data().balance, 1100);
+    assert.deepEqual((await source.get()).data().pendingInvoices, [{ ...a, ...paid }, b]);
+    for (const event of [await f.write({ ...row, linkedInvoiceId: 'b' }), created]) {
+        await onTransactionWrite.run(event);
+        assert.equal((await f.account.get()).data().balance, 1100);
+        assert.deepEqual((await source.get()).data().pendingInvoices, [a, { ...b, ...paid }]);
+    }
 });
 
 test('invoice companion retry never reapplies money to a recreated account', async () => {
@@ -157,15 +242,21 @@ test('invoice companion retry never reapplies money to a recreated account', asy
 test('invoice restore baseline survives cleanup and delayed pre-restore events', async () => {
     const f = await fixture('invoice-restore');
     const source = f.root.collection('incomeSources').doc('gig');
-    const invoices = ['a', 'b'].map(id => ({ id, amount: 100, status: 'paid', transactionId: 'historical' }));
+    const invoices = [
+        { id: 'a', amount: 100, status: 'paid', transactionId: 'historical', paidAmount: 70, paidDate: '2026-09-10' },
+        { id: 'b', amount: 100, status: 'paid', transactionId: 'historical' },
+    ];
     await source.set({ pendingInvoices: invoices });
     const row = { amount: 100, type: 'income', category: 'Gig', date: '2026-09-14', sourceId: 'gig', linkedInvoiceId: 'b', sourceAccountId: 'cash' };
     const old = await f.write(row);
     const restored = await f.write({ ...row, linkedInvoiceId: 'a', _isRestore: true });
     await onTransactionWrite.run(restored);
-    const cleanup = { ...restored, data: { before: restored.data.after, after: await f.tx.get() } };
-    for (const event of [cleanup, old, restored]) await onTransactionWrite.run(event);
     assert.deepEqual((await source.get()).data().pendingInvoices, invoices);
+    const cleanup = { ...restored, data: { before: restored.data.after, after: await f.tx.get() } };
+    for (const event of [cleanup, old, restored]) {
+        await onTransactionWrite.run(event);
+        assert.deepEqual((await source.get()).data().pendingInvoices, invoices);
+    }
     assert.equal((await f.account.get()).data().balance, 1000);
     await onTransactionWrite.run(await f.write(null));
     assert.deepEqual((await source.get()).data().pendingInvoices.map(row => row.status), ['pending', 'paid']);

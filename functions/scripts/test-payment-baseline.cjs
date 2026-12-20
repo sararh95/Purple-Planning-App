@@ -101,21 +101,21 @@ test('duplicate delivery of a post-baseline edit applies once', async () => {
 test('a legacy invoice deposit: correction and deletion keep invoice and account in step', async () => {
     const u = await legacyUser('invoice');
     const source = u.root.collection('incomeSources').doc('gig');
-    await source.set({ name: 'Synthetic gig', pendingInvoices: [{ id: 'inv', amount: 100, description: 'Synthetic invoice', dueDate: '2026-08-05', status: 'paid', paidDate: '2026-08-05', transactionId: 'deposit' }] });
+    const invoice = { id: 'inv', amount: 100, description: 'Synthetic invoice', dueDate: '2026-08-05' };
+    const legacy = { ...invoice, status: 'paid', paidDate: '2026-08-05', transactionId: 'deposit' };
+    await source.set({ name: 'Synthetic gig', pendingInvoices: [legacy] });
     const row = { amount: 100, type: 'income', category: 'Gig', date: '2026-08-05', description: 'Invoice paid', sourceId: 'gig', linkedInvoiceId: 'inv', sourceAccountId: 'cash' };
     await u.root.collection('transactions').doc('deposit').set(row);
     // The old trigger subtracted the raw amount even for income; that is what happened.
     await u.root.collection('accounts').doc('cash').update({ balance: 800 });
     await u.baseline();
+    assert.deepEqual((await source.get()).data().pendingInvoices, [legacy]);
     await onTransactionWrite.run(await u.write({ ...row, amount: 120 }, 'deposit'));
-    let invoice = (await source.get()).data().pendingInvoices[0];
-    assert.equal(invoice.amount, 120);
-    assert.equal(invoice.status, 'paid');
     assert.equal(await u.value('accounts/cash'), 1020, 'old -100 reversed, today\'s +120 deposit applied');
+    assert.deepEqual((await source.get()).data().pendingInvoices, [{ ...legacy, paidAmount: 120 }]);
     await onTransactionWrite.run(await u.write(null, 'deposit'));
-    invoice = (await source.get()).data().pendingInvoices[0];
-    assert.equal(invoice.status, 'pending');
     assert.equal(await u.value('accounts/cash'), 900);
+    assert.deepEqual((await source.get()).data().pendingInvoices, [{ ...invoice, status: 'pending' }]);
 });
 
 test('rerun is idempotent, and an existing receipt is preserved and reported, never overwritten', async () => {
