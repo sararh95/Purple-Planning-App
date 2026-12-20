@@ -1,18 +1,19 @@
 import { useMemo } from 'react';
-import { Transaction, Subscription, Debt, Budget, BNPLPlan, BNPLInstallment, TransactionType } from '../types';
-import { formatLocalDateString, monthKeyOf } from '../utils/dateUtils';
-import { subscriptionPaymentStatus } from '../utils/subscriptionMatching';
+import { Transaction, Subscription, Debt, Budget, BNPLPlan, TransactionType } from '../types';
+import { monthKeyOf } from '../utils/dateUtils';
+import { subscriptionPaymentStatus, type SubscriptionMatch } from '../utils/subscriptionMatching';
 import { subscriptionCostOn } from '../utils/subscriptionUtils';
-import { isDebtPayment, paymentStatusFor, debtOccurrenceStatus } from '../utils/paymentStatus';
+import { isDebtPayment, debtOccurrenceStatus } from '../utils/paymentStatus';
 
-interface CalendarEvent {
+export interface CalendarEvent {
     id: string;
     description: string;
     amount: number;
     category: string;
     type: TransactionType;
     isRecurring: boolean;
-    eventType: 'transaction' | 'bill' | 'subscription' | 'bnpl' | 'projected' | 'budget';
+    eventType: 'transaction' | 'debt-payment' | 'bill' | 'subscription' | 'bnpl' | 'projected' | 'budget';
+    isDebtDue?: true;
     isPaid: boolean;
     paidOnDate?: string; // Date of the payment transaction
     date: string; // YYYY-MM-DD
@@ -82,75 +83,77 @@ export const useCalendarEvents = ({
         const currentYearStr = currentYear.toString();
         const currentMonthStr = (currentMonth + 1).toString().padStart(2, '0');
 
-        // OPTIMIZATION: Pre-filter transactions to only strict relevant window (Current & Previous Month)
-        // This prevents O(N*M) iteration over entire history for every subscription
-        const relevantTransactions = transactions.filter(t => {
-            const [tYear, tMonth] = t.date.split('-').map(Number);
-            // Include Current Month
-            if (tYear === currentYear && (tMonth - 1) === currentMonth) return true;
-            // Include Previous Month (for late payments or processing delays)
-            if (tYear === currentYear && (tMonth - 1) === (currentMonth - 1)) return true;
-            // Handle Year Boundary (Dec -> Jan)
-            if (currentMonth === 0 && tYear === (currentYear - 1) && tMonth === 12) return true;
-
-            return false;
-        });
-
         const subscriptionMatches = subscriptions.map(sub => ({ sub, matches: subscriptionPaymentStatus(sub, transactions, currentYear, currentMonth, subscriptions) }));
-        const representedPayments = new Set(subscriptionMatches.flatMap(({ matches }) => matches.flatMap(m => m.payments.filter(t => t.date === m.projectedDate).map(t => t.id))));
-        const isSubscriptionPayment = (t: Transaction) => representedPayments.has(t.id);
-
-        /**
-         * Is this transaction already shown as a debt event, and therefore not
-         * also an ordinary transaction row?
-         *
-         * The SIXTH copy of the BL-O121 guess lived here, and it carried a hole
-         * the others did not: its linked branch returned true without checking
-         * `type`, so an INCOME row carrying `linkedDebtId` — every month of a
-         * loan disbursement (BL-O107) — was silently dropped from the calendar.
-         * The shared rule requires an expense, so that money is visible again.
-         */
-        const isKnownDebtPayment = (t: Transaction) => debts.some(d => (d.type === 'bnpl' || d.balance > 0) && isDebtPayment(d, t));
-
-        // 1. Add Transactions (Actuals) - but SKIP those that are payments for subscriptions/debts
-        relevantTransactions.forEach(t => {
-            const dateParts = t.date.split('-');
-            const txYear = parseInt(dateParts[0], 10);
-            const txMonth = parseInt(dateParts[1], 10) - 1; // 0-indexed
-            const txDay = parseInt(dateParts[2], 10);
-
-            if (txMonth === currentMonth && txYear === currentYear) {
-                // Skip if this transaction is a payment for a known subscription or debt
-                if (isSubscriptionPayment(t) || isKnownDebtPayment(t)) {
-                    return; // Skip this transaction
+        const assignedSubscriptionPayments = new Map<string, SubscriptionMatch>();
+        for (const { matches } of subscriptionMatches) {
+            for (const match of matches) {
+                for (const payment of match.payments) {
+                    assignedSubscriptionPayments.set(payment.id, match);
                 }
-
-                const day = txDay;
-                const current = map.get(day) || [];
-
-                let eventType: CalendarEvent['eventType'] = 'transaction';
-                // Detect if transaction is linked to a debt/bill
-                if (t.linkedDebtId) {
-                    const debt = debts.find(d => d.id === t.linkedDebtId);
-                    if (debt?.type === 'bnpl') eventType = 'bnpl';
-                    else if (debt) eventType = 'bill';
-                } else if (t.isRecurring) {
-                    eventType = 'bill';
-                }
-
-                current.push({
-                    id: t.id,
-                    description: t.description,
-                    amount: t.amount,
-                    category: t.category,
-                    type: t.type,
-                    isRecurring: t.isRecurring || false,
-                    eventType,
-                    isPaid: true, // Actual transactions are always "paid"
-                    date: t.date
-                });
-                map.set(day, current);
             }
+        }
+
+        const ordinaryDebts = debts.filter(debt => debt.type !== 'bnpl');
+        const providers = debts.filter(debt => debt.type === 'bnpl');
+        const installmentPaymentIds = new Set(bnplPlans.flatMap(
+            plan => plan.installments.flatMap(installment => installment.transactionIds ?? []),
+        ));
+        const actualPaymentIds = new Set<string>();
+        const paymentsByDebt = new Map<string, Transaction[]>();
+
+        // 1. Add saved transactions on their own dates.
+        transactions.forEach(t => {
+            const [year, month, day] = t.date.split('-').map(part => parseInt(part, 10));
+            if (year !== currentYear || month !== currentMonth + 1) return;
+
+            const linkedDebt = t.linkedDebtId ? debts.find(debt => debt.id === t.linkedDebtId) : undefined;
+            const ordinaryMatches = ordinaryDebts.filter(debt => isDebtPayment(debt, t));
+            const subscriptionMatch = assignedSubscriptionPayments.get(t.id);
+            // A paid occurrence accounts for the expense in a debt-name collision.
+            // A partial occurrence shows only the remainder, so keep its off-date expense.
+            if (subscriptionMatch && (t.date === subscriptionMatch.projectedDate ||
+                (subscriptionMatch.isPaid && ordinaryMatches.length > 0))) return;
+
+            const confirmedInstallment = linkedDebt?.type === 'bnpl' || t.linkedPlanId ||
+                t.linkedInstallmentId || installmentPaymentIds.has(t.id);
+            const hasSubscriptionOwner = subscriptionMatch || t.linkedSubscriptionId || t.linkedSubscriptionDate;
+            const ordinaryPayment = ordinaryMatches.length > 0 && (
+                !!t.linkedDebtId || (!hasSubscriptionOwner && !confirmedInstallment)
+            );
+            if (ordinaryPayment) {
+                if (actualPaymentIds.has(t.id)) return;
+                actualPaymentIds.add(t.id);
+                // An ambiguous legacy payment is visible without crediting either debt.
+                if (ordinaryMatches.length === 1) {
+                    const debtId = ordinaryMatches[0].id;
+                    const payments = paymentsByDebt.get(debtId) ?? [];
+                    payments.push(t);
+                    paymentsByDebt.set(debtId, payments);
+                }
+            } else if (providers.some(debt => isDebtPayment(debt, t)) ||
+                (confirmedInstallment && ordinaryMatches.some(debt => debt.balance > 0))) {
+                // Keep the existing suppression for provider and installment payments.
+                return;
+            }
+
+            let eventType: CalendarEvent['eventType'] = 'transaction';
+            if (ordinaryPayment) eventType = 'debt-payment';
+            else if (linkedDebt?.type === 'bnpl') eventType = 'bnpl';
+            else if (linkedDebt || (!t.linkedDebtId && t.isRecurring)) eventType = 'bill';
+
+            const current = map.get(day) || [];
+            current.push({
+                id: t.id,
+                description: t.description,
+                amount: t.amount,
+                category: t.category,
+                type: t.type,
+                isRecurring: t.isRecurring || false,
+                eventType,
+                isPaid: true,
+                date: t.date
+            });
+            map.set(day, current);
         });
 
         // 2. Subscription projections use the same remaining amounts as obligations and cash.
@@ -184,52 +187,25 @@ export const useCalendarEvents = ({
             }
         });
 
-        // 4. Add Debts (Projected)
-        debts.forEach(d => {
-            // BL-O115: a BNPL provider is billed by its INSTALLMENTS, in step 5
-            // below. Falling through to here as well put its `minPayment` on the
-            // calendar a second time — the same money, counted twice in one
-            // month. The monthly-obligations builder further down this same file
-            // already skipped BNPL for exactly this reason ("we handle plans
-            // separately"); this loop never got the same guard, so the two views
-            // of one month disagreed.
-            //
-            // Reachable, not theoretical: a provider auto-created from a `bnpl`
-            // ACCOUNT inherits `dueDate`, `frequency` and `startDate` from it
-            // (FinanceContext's account auto-sync), which satisfies both
-            // branches below.
-            if (d.type === 'bnpl') return;
-
-            // Spec A5 / BL-O121. `getDebtPayment` used to live here: description
-            // contains the debt name AND amount within $10 AND a month window
-            // whose own comment admitted it was "Prev month logic simplified".
-            // It ignored `linkedDebtId` — the exact link it was approximating —
-            // and the obligations builder further down this same file had a
-            // second copy of the same idea that scanned a different list, so one
-            // month could read paid on the calendar and unpaid in the summary.
-            const status = paymentStatusFor(d, transactions, monthKey);
+        // 4. Add dated ordinary dues. BNPL providers are represented by their installments.
+        ordinaryDebts.forEach(d => {
             if (d.balance <= 0) return;
 
-            for (const occurrence of debtOccurrenceStatus(d, transactions, monthKey)) {
+            for (const occurrence of debtOccurrenceStatus(d, paymentsByDebt.get(d.id) ?? [], monthKey, todayKey)) {
                 if (!occurrence.date) continue;
                 const day = Number(occurrence.date.slice(-2));
                 const current = map.get(day) || [];
+                const amount = occurrence.isPaid ? occurrence.amount :
+                    Math.round((occurrence.amount - occurrence.paidAmount) * 100) / 100;
                 current.push({
                     id: `debt-${d.id}-${occurrence.key}`,
                     description: `${d.name} ${occurrence.targetOnly ? 'Monthly Target' : 'Payment'}`,
-                    amount: occurrence.amount, category: 'Debt', type: 'expense', isRecurring: true,
-                    eventType: 'bill', isPaid: occurrence.isPaid, paidOnDate: occurrence.paidOnDate, date: occurrence.date
+                    amount, category: 'Debt', type: 'expense', isRecurring: true,
+                    eventType: 'bill', isDebtDue: true,
+                    isPaid: occurrence.isPaid, paidOnDate: occurrence.paidOnDate, date: occurrence.date
                 });
                 map.set(day, current);
             }
-            // Add Projected Installments (Legacy/Migration support).
-            // The `d.type !== 'bnpl'` this used to carry is now redundant — the
-            // early return above covers it, and `tsc` said so, which is a small
-            // proof that the new guard subsumes the old one rather than sitting
-            // beside it.
-            // Stored payoff previews are not additional obligations. The live
-            // occurrence schedule above is the only projected debt calendar.
-
         });
 
         // 5. Add Global BNPL Plans (active and finished). Each installment sits on
@@ -267,7 +243,7 @@ export const useCalendarEvents = ({
         });
 
         return map;
-    }, [transactions, subscriptions, debts, budgets, bnplPlans, currentMonth, currentYear, daysInMonth]);
+    }, [transactions, subscriptions, debts, budgets, bnplPlans, currentMonth, currentYear, daysInMonth, monthKey, todayKey]);
 
     // Calculate Totals using Source Data (Deduplicated)
     const monthlyStats = useMemo(() => {
