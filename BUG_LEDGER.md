@@ -348,7 +348,7 @@ done, it does not belong there.
 | BL-O246 🔓 | Mark Paid can report success while the invoice stays pending after its deposit moved to another source (hunt NEW-14) | The invoice payment id hashes source and invoice, and the moved deposit keeps it. | |
 | BL-O247 🔓 | A reimbursement saved without a chosen budget credits no budget (hunt DI-3) | Income skips the category check; the category falls back to the source name. | Cash is right; edit the row to recover. |
 | BL-O248 🔓 | An invoice loses its billed amount when an edited deposit is deleted (hunt SV-5) | The trigger writes the paid total into the invoice's only amount field. | Related: WF-INCOME-2. |
-| BL-O249 🔓 | Deleting an income source deletes its invoices without saying so (hunt CL-4) | Invoices live inside the source document. | |
+| BL-O249 ✅ | Deleting an income source deletes its invoices without saying so (hunt CL-4) | Invoices live inside the source document. | Fixed by BL-075. The confirmation discloses the unpaid invoice count for the loaded source. |
 | BL-O250 🔓 | Micro Savings shows default values and Save overwrites the saved ones (hunt NEW-9) | The form loads once from the settings hook's defaults, before the saved settings arrive. | Moves no money. |
 | BL-O251 🔓 | Renaming an income source can overwrite a category changed in another tab meanwhile (hunt NEW-18) | The rename updates rows chosen by an earlier read, with no per-row check. | |
 | BL-O252 🔓 | A stale subscription edit form can restore an older cost, date or frequency (hunt A-01 sibling) | The form resubmits every schedule field from its opening copy. | Same class as BL-035. |
