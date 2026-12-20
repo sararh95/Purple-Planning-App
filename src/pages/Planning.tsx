@@ -95,34 +95,19 @@ const PlanningScreen: React.FC = () => {
             {/* Header */}
             <header className="flex flex-col md:flex-row md:items-center justify-between border-b border-[var(--color-surface-border)] px-6 py-5 bg-[var(--color-background-light)] dark:bg-[var(--color-background-dark)] z-10 shrink-0">
                 <div className="flex items-center gap-4 flex-1">
-                    <span className="material-symbols-outlined lg:hidden cursor-pointer text-[var(--color-text-main)]">menu</span>
                     <div className="flex flex-col">
                         <h2 className="text-2xl font-bold text-[var(--color-text-main)]">Financial Planning Hub</h2>
                         <p className="text-sm text-[var(--color-text-muted)] hidden md:block">Manage your budget, goals, and debt strategy in one place.</p>
                     </div>
                 </div>
 
-                <div className="flex items-center gap-4 mt-4 md:mt-0 w-full md:w-auto">
-                    <div className="relative flex-1 md:w-64">
-                        <span className="material-symbols-outlined absolute left-3 top-1/2 -translate-y-1/2 text-[18px] text-[var(--color-text-muted)]">search</span>
-                        <input
-                            type="text"
-                            placeholder="Search functionality..."
-                            className="w-full pl-9 pr-4 py-2 bg-[var(--color-background-surface)] border border-[var(--color-surface-border)] rounded-lg text-xs text-[var(--color-text-main)] placeholder-[var(--color-text-muted)] focus:outline-none focus:border-primary"
-                        />
-                    </div>
-                </div>
-
                 <div className="hidden md:flex items-center gap-6 ml-6">
                     <div className="flex gap-4 text-xs font-bold text-[var(--color-text-muted)]">
                         <Link to="/dashboard" className="hover:text-[var(--color-text-main)] transition-colors">Dashboard</Link>
-                        <button className="text-[var(--color-text-main)] cursor-default">Planning</button>
+                        <span className="text-[var(--color-text-main)]" aria-current="page">Planning</span>
                         <Link to="/expenses" className="hover:text-[var(--color-text-main)] transition-colors">Transactions</Link>
                         <button onClick={() => toast('Reports coming soon!')} className="hover:text-[var(--color-text-main)] transition-colors">Reports</button>
                     </div>
-                    <button className="px-4 py-2 bg-primary hover:bg-primary-dark text-white rounded-lg text-xs font-bold flex items-center gap-2 transition-colors shadow-lg shadow-primary/25">
-                        <span className="material-symbols-outlined text-[16px]">add</span> Add New Plan
-                    </button>
                     <div className="size-8 rounded-full bg-cover bg-center border border-[var(--color-surface-border)]" style={{ backgroundImage: 'url("https://lh3.googleusercontent.com/aida-public/AB6AXuD-4Nx9GOflAq7Sm3wqGufYQsX9PqHiBoC7Z0lPUPopCElxozzEtKF1-zelM6JswOGXqRHBQDYlbWKvzgRYeQVQV8rSKYWIgCp55mm4EzEQQFSwIkv9LyldJpgry2_cdpLbfsVyldS5Pmwd_OnX277w6igoU4qWd3RF4UDYLthCngbzX1AiSt5iAhLXMd_ghQaPJniZtFbBcvuF1ruzCu-zZS1r-OVzaTn-RgLda39EZWd0pmzkZl56dgBfhh7MjExxgkc3qJKR-gc")' }}></div>
                 </div>
             </header>
@@ -177,9 +162,6 @@ const PlanningScreen: React.FC = () => {
                                 <span className="material-symbols-outlined text-[16px]">chevron_right</span>
                             </button>
                         </div>
-                        <button className="size-8 bg-[var(--color-background-surface)] border border-[var(--color-surface-border)] rounded-lg flex items-center justify-center text-[var(--color-text-main)]">
-                            <span className="material-symbols-outlined text-[18px]">tune</span>
-                        </button>
                         <button
                             onClick={() => setShowCloseWizard(true)}
                             className={`px-3 py-1 border rounded-lg text-xs font-bold flex items-center gap-2 transition-colors ml-2 ${isClosed
@@ -257,7 +239,6 @@ const PlanningScreen: React.FC = () => {
                                         : `You've stuck to your budget well this month (${budgetPercent}% used). Keep up the consistency!`}
                             </p >
                         </div >
-                        <button className="text-[var(--color-text-muted)] hover:text-[var(--color-text-main)] absolute top-4 right-4"><span className="material-symbols-outlined text-[16px]">close</span></button>
                     </div >
 
                     {/* Main Feature Grid */}
@@ -286,9 +267,6 @@ const PlanningScreen: React.FC = () => {
                                         </div>
                                     </div>
                                     <div className="flex gap-3 pt-4">
-                                        <button className="flex-1 py-2 rounded-lg bg-[var(--color-surface-border)]/10 border border-[var(--color-surface-border)] text-xs font-bold text-[var(--color-text-main)] flex items-center justify-center gap-2 hover:bg-[var(--color-surface-border)]/20 transition-colors">
-                                            <span className="material-symbols-outlined text-[16px]">analytics</span> Transaction Impact
-                                        </button>
                                         <Link to="/budget" className="flex-1 py-2 rounded-lg bg-[var(--color-surface-border)]/10 border border-[var(--color-surface-border)] text-xs font-bold text-[var(--color-text-main)] flex items-center justify-center gap-2 hover:bg-[var(--color-surface-border)]/20 transition-colors">
                                             <span className="material-symbols-outlined text-[16px]">edit</span> Edit Budgets
                                         </Link>
@@ -314,9 +292,6 @@ const PlanningScreen: React.FC = () => {
                                     <div className="size-10 rounded-lg bg-pink-500/10 text-pink-500 flex items-center justify-center"><span className="material-symbols-outlined">trophy</span></div>
                                     <h3 className="font-bold text-base text-[var(--color-text-main)]">Financial Goals</h3>
                                 </div>
-                                <button className="size-6 rounded-full bg-primary flex items-center justify-center text-white hover:bg-primary-dark transition-colors">
-                                    <span className="material-symbols-outlined text-[16px]">add</span>
-                                </button>
                             </div>
 
                             <div className="space-y-6 flex-1">
@@ -363,15 +338,6 @@ const PlanningScreen: React.FC = () => {
                                     <div className="flex justify-between items-end">
                                         <h2 className="text-2xl font-bold text-[var(--color-text-main)]">${totalLiabilities.toLocaleString()}</h2>
                                         <span className="px-2 py-1 rounded bg-emerald-500/10 text-emerald-500 text-[10px] font-bold capitalize">{debtStrategy} Method</span>
-                                    </div>
-                                </div>
-
-                                <div className="flex items-end gap-3 h-24 mb-6 px-4">
-                                    <div className="flex-1 bg-[var(--color-surface-border)]/30 rounded-t-lg h-[60%]"></div>
-                                    <div className="flex-1 bg-[var(--color-surface-border)]/50 rounded-t-lg h-[40%]"></div>
-                                    <div className="flex-1 bg-[var(--color-surface-border)] rounded-t-lg h-[30%]"></div>
-                                    <div className="flex-1 bg-primary rounded-t-lg h-[20%] relative group">
-                                        <div className="absolute -top-6 left-1/2 -translate-x-1/2 bg-primary text-white text-[9px] px-1.5 py-0.5 rounded opacity-0 group-hover:opacity-100 transition-opacity whitespace-nowrap">Focus</div>
                                     </div>
                                 </div>
 
