@@ -42,9 +42,8 @@ async function seed(page: Page, request: APIRequestContext) {
 
 async function checkDot(page: Page, label: string) {
     const dot = expenseDot(dayCell(page, 12));
-    const count = await dot.count();
-    expect.soft(count, `R4 payment dot before interaction (${label})`).toBe(1);
-    if (count === 1) {
+    await expect.soft(dot, `R4 payment dot before interaction (${label})`).toHaveCount(1);
+    if (await dot.count() === 1) {
         await expect.soft(dot, `R4 rendered payment dot (${label})`).toBeVisible();
         await expect.soft(dot).toHaveCSS('opacity', '1');
     }
