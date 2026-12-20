@@ -395,6 +395,11 @@ export const AddExpenseModal: React.FC<AddExpenseModalProps> = ({ onSave, onCanc
             return;
         }
 
+        if (expenseType === 'subscription' && !selectedSubscription) {
+            toast.error('Choose a subscription before saving.');
+            return;
+        }
+
         if ((!amount || !category) && expenseType !== 'income') {
             if (!selectedIncomeSource && !category) {
                 toast.error('Please select a source or enter a category');

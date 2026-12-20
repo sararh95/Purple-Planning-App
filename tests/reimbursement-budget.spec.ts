@@ -647,7 +647,7 @@ test('MF2 a reimbursement pick cannot save an expense from the Subscription tab'
     await expect(accountField(dialog)).toHaveValue('account:checking');
 
     const before = await snapshot(data);
-    const refusal = message(page, 'Please select a source or enter a category');
+    const refusal = message(page, 'Choose a subscription before saving.');
     await dialog.getByRole('button', { name: 'Add Expense', exact: true }).click();
     await expect.poll(async () => await refusal.isVisible() || !(await dialog.isVisible())).toBe(true);
 
@@ -658,4 +658,66 @@ test('MF2 a reimbursement pick cannot save an expense from the Subscription tab'
     expect(after).toEqual(before);
     await expectMoney(data, 1000, 40, 0);
     await page.screenshot({ path: info.outputPath('subscription-refuses-reimbursement-pick.png') });
+});
+
+test('MF3 Subscription refuses a save with no subscription after a live source change', async ({ page, request }) => {
+    const { data, refund } = await seed(page, request, 'mf3-subscription');
+
+    const modalModule = await page.request.get('/src/components/AddExpenseModal.tsx');
+    const toastModule = (await modalModule.text())
+        .match(/["'](\/node_modules\/\.vite\/deps\/react-hot-toast\.js(?:\?[^"']*)?)["']/)?.[1];
+    expect(toastModule, 'The fixture must share the modal’s Vite-resolved toast module').toBeTruthy();
+    await page.route('**/src/index.tsx', route => route.fulfill({
+        contentType: 'application/javascript',
+        body: `
+            import React from '/node_modules/.vite/deps/react.js';
+            import ReactDOM from '/node_modules/.vite/deps/react-dom_client.js';
+            import { Toaster } from ${JSON.stringify(toastModule)};
+            import { AuthProvider } from '/src/context/AuthContext.tsx';
+            import { FinanceProvider, useFinance } from '/src/context/FinanceContext.tsx';
+            import { AddExpenseModal } from '/src/components/AddExpenseModal.tsx';
+            import '/src/index.css';
+
+            const h = React.createElement;
+            function ExpenseForm() {
+                const finance = useFinance();
+                const [open, setOpen] = React.useState(true);
+                return open && finance.user && !finance.loading
+                    ? h(AddExpenseModal, { onSave: finance.addExpense, onCancel: () => setOpen(false) })
+                    : null;
+            }
+            ReactDOM.createRoot(document.getElementById('root')).render(
+                h(AuthProvider, null, h(FinanceProvider, null, h(ExpenseForm), h(Toaster)))
+            );`,
+    }));
+    await page.goto('/?reimbursement=multi-tab');
+    const dialog = page.getByRole('dialog');
+    await dialog.getByRole('button', { name: 'Income', exact: true }).click();
+    await sourceTile(dialog, refund.name).click();
+    await fill(dialog, 'Live source change to subscription');
+    await expect(budgets(dialog)).toHaveCount(1);
+    await expect(tile(dialog, 'Food')).not.toHaveCSS('background-color', green);
+    await expect(tile(dialog, 'Travel')).not.toHaveCSS('background-color', green);
+
+    await data.set('incomeSources/refund', { ...refund, type: 'salary' });
+    await expect(sourceTile(dialog, refund.name)).toContainText('Est: $90');
+    await expect(budgets(dialog)).toHaveCount(0);
+    await expect(dialog.getByText('Preview', { exact: true })).toBeVisible();
+
+    await dialog.getByRole('button', { name: 'Subscription', exact: true }).click();
+    await expect(dialog.getByText('Select Subscription to Pay', { exact: true })).toBeVisible();
+    await expect(dialog.getByPlaceholder('0.00')).toHaveValue('15');
+    await expect(accountField(dialog)).toHaveValue('account:checking');
+
+    const before = await snapshot(data);
+    const subscriptionRefusal = message(page, 'Choose a subscription before saving.');
+    await dialog.getByRole('button', { name: 'Add Expense', exact: true }).click();
+    await expect.poll(async () => await subscriptionRefusal.isVisible() || !(await dialog.isVisible())).toBe(true);
+
+    const after = await snapshot(data);
+    expect(after[0], 'Submitting without a subscription must leave transactions unchanged').toEqual(before[0]);
+    await expect(subscriptionRefusal).toBeVisible();
+    await expect(dialog).toBeVisible();
+    expect(after).toEqual(before);
+    await expectMoney(data, 1000, 40, 0);
 });
