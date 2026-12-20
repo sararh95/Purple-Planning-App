@@ -450,6 +450,10 @@ done, it does not belong there.
 | BL-O371 🔓 | Saving a BNPL plan on the same provider may report "Plan updated" when the plan document is missing. | The same-provider transaction in `updateBNPLPlan` may finish without a write and still return success. Not reproduced; W3-3 second look. |
 | BL-O372 🔓 | The "Savings unavailable" card in the payoff forecast lost its explanation sentence. | Found in the W3-1 second look (2026-12-19). Restore a plain sentence that says why savings cannot be compared. |
 | BL-O373 🔓 | `bnplCoverageAfterMonth` accepts only months 01-12 in its input. | Reason text only; no money effect. W3-1 second look. |
+| BL-O415 🔓 | The Sinking Funds Total Goal bar can overstate funding and an omitted target can display as `$NaN`. | The summary uses uncapped savings and sums raw target fields. The omitted-target browser fixture renders the affected card and reproduces the malformed summary. |
+| BL-O416 🔓 | The Goals tip can suggest that funding is nearly complete while some goals remain short. | The tip selects its text from uncapped savings divided by raw target totals. |
+| BL-O417 🔓 | Goals Trajectory Projection can show full progress while some goals remain short. | Its curve and marker use the uncapped saved-to-target ratio. |
+| BL-O418 🔓 | The separate Sinking Funds widget on Planning can show `$NaN` for a target. | The omitted-target browser fixture shows `$50.00 / $NaN` in this widget, which formats the raw target field. |
 
 ## Coverage notes
 
