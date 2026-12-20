@@ -10,6 +10,7 @@ import MonthEndWizard from '../components/wizards/MonthEndWizard';
 import SinkingFundsList from '../components/SinkingFundsList';
 import LoanAllocator from '../components/planning/LoanAllocator';
 import { formatBudgetCurrency } from '../utils/currency';
+import { combinedGoalProgress, goalProgressFill } from '../utils/goalProgress';
 import { isClosedMonth } from '../services/monthClosure';
 import { monthCloseProblem } from '../utils/monthClosable';
 
@@ -68,11 +69,7 @@ const PlanningScreen: React.FC = () => {
     const budgetPercent = totalBudgetLimit > 0 ? Math.round((totalSpent / totalBudgetLimit) * 100) : 0;
 
 
-    const avgGoalProgress = useMemo(() => {
-        if (goals.length === 0) return 0;
-        const totalProgress = goals.reduce((sum, g) => sum + (g.savedAmount / g.targetAmount), 0);
-        return Math.round((totalProgress / goals.length) * 100);
-    }, [goals]);
+    const goalProgress = useMemo(() => combinedGoalProgress(goals), [goals]);
 
     // Month End Logic
     const selectedMonthId = monthKeyOf(selectedDate);
@@ -240,8 +237,8 @@ const PlanningScreen: React.FC = () => {
                                 <p className="text-sm text-[var(--color-text-muted)]">Goal Progress</p>
                                 <span className="material-symbols-outlined text-pink-400/50">flag</span>
                             </div>
-                            <h3 className="text-2xl font-bold text-[var(--color-text-main)] mb-1">{avgGoalProgress}%</h3>
-                            <p className="text-xs text-[var(--color-text-muted)]">Average across {goals.length} active goals</p>
+                            <h3 className="text-2xl font-bold text-[var(--color-text-main)] mb-1">{goalProgress.labelPercent}%</h3>
+                            <p className="text-xs text-[var(--color-text-muted)]">Across {goalProgress.includedGoals} active {goalProgress.includedGoals === 1 ? 'goal' : 'goals'}</p>
                         </div>
                     </div>
 
@@ -324,7 +321,8 @@ const PlanningScreen: React.FC = () => {
 
                             <div className="space-y-6 flex-1">
                                 {goals.slice(0, 2).map(goal => {
-                                    const percent = Math.min(100, Math.round((goal.savedAmount / goal.targetAmount) * 100));
+                                    const percent = goal.targetAmount == null ? 0 : Math.min(100, Math.round((goal.savedAmount / goal.targetAmount) * 100));
+                                    const fill = goalProgressFill(goal.color, 'var(--color-primary)');
                                     return (
                                         <div key={goal.id}>
                                             <div className="flex justify-between text-xs font-bold mb-1.5">
@@ -332,10 +330,10 @@ const PlanningScreen: React.FC = () => {
                                                 <span style={{ color: goal.color }}>{percent}%</span>
                                             </div>
                                             <div className="h-2 w-full bg-[var(--color-surface-border)] rounded-full overflow-hidden mb-1">
-                                                <div className="h-full rounded-full" style={{ width: `${percent}%`, backgroundColor: goal.color || 'var(--color-primary)' }}></div>
+                                                <div className={`h-full rounded-full ${fill.className ?? ''}`} style={{ width: `${percent}%`, backgroundColor: fill.backgroundColor }}></div>
                                             </div>
                                             <div className="flex justify-between text-[10px] text-[var(--color-text-muted)]">
-                                                <span><span className="whitespace-nowrap">{formatBudgetCurrency(goal.savedAmount)}</span> / <span className="whitespace-nowrap">{formatBudgetCurrency(goal.targetAmount)}</span></span>
+                                                <span><span className="whitespace-nowrap">{formatBudgetCurrency(goal.savedAmount)}</span> / <span className="whitespace-nowrap">{formatBudgetCurrency(goal.targetAmount ?? 0)}</span></span>
                                             </div>
                                         </div>
                                     );

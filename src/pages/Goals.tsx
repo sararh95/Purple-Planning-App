@@ -5,6 +5,7 @@ import { Goal } from '../types';
 import GoalContributionModal from '../components/GoalContributionModal';
 import GoalPlanSummary from '../components/GoalPlanSummary';
 import { goalPlan, aggregateGoalPlan } from '../utils/goalPlan';
+import { combinedGoalProgress, goalProgressFill } from '../utils/goalProgress';
 import { useNavigate } from 'react-router-dom';
 import { formatBudgetCurrency as formatCurrency } from '../utils/currency';
 
@@ -106,12 +107,11 @@ const GoalsScreen: React.FC = () => {
     };
 
     const totalTarget = goals.reduce((acc, g) => acc + g.targetAmount, 0);
+    const displayedTarget = goals.reduce((acc, g) => acc + (g.targetAmount ?? 0), 0);
     const totalSaved = goals.reduce((acc, g) => acc + g.savedAmount, 0);
+    const goalProgress = combinedGoalProgress(goals);
     const aggregatePlan = aggregateGoalPlan(goals);
     const totalMonthly = aggregatePlan.monthlyPlan;
-
-    // Calculate Velocity and Completion
-    const velocityPercent = totalTarget > 0 ? Math.round((totalSaved / totalTarget) * 100) : 0;
     const completionMonths = aggregatePlan.monthsToComplete;
 
     const hour = new Date().getHours();
@@ -188,7 +188,7 @@ const GoalsScreen: React.FC = () => {
                     <div className="flex flex-wrap gap-4 justify-between items-end">
                         <div>
                             <h1 className="text-3xl font-bold text-[var(--color-text-main)] mb-2">{greeting}</h1>
-                            <p className="text-[var(--color-text-muted)]">You are <span className="text-primary font-bold">{Math.round((totalSaved / totalTarget) * 100) || 0}%</span> of the way to your <span className="text-[var(--color-text-main)] font-bold whitespace-nowrap">{formatCurrency(totalTarget)}</span> total goal.</p>
+                            <p className="text-[var(--color-text-muted)]">You are <span className="text-primary font-bold">{goalProgress.labelPercent}%</span> of the way to your <span className="text-[var(--color-text-main)] font-bold whitespace-nowrap">{formatCurrency(displayedTarget)}</span> total goal.</p>
                         </div>
                         <button
                             onClick={() => setShowCreateModal(true)}
@@ -206,18 +206,18 @@ const GoalsScreen: React.FC = () => {
                                 <span className="material-symbols-outlined text-[80px] text-[var(--color-text-main)]">savings</span>
                             </div>
                             <p className="text-xs text-[var(--color-text-muted)] mb-1">Total Goal Valuation</p>
-                            <h2 className="text-2xl font-bold text-[var(--color-text-main)] mb-0 whitespace-nowrap">{formatCurrency(totalTarget)}</h2>
+                            <h2 className="text-2xl font-bold text-[var(--color-text-main)] mb-0 whitespace-nowrap">{formatCurrency(displayedTarget)}</h2>
                         </div>
 
                         {/* Total Saved */}
                         <div className="p-6 rounded-2xl bg-[var(--color-background-surface)] border border-[var(--color-surface-border)] relative overflow-hidden shadow-sm dark:shadow-none transition-colors">
                             <div className="flex justify-between items-start mb-1">
                                 <p className="text-xs text-[var(--color-text-muted)]">Total Saved</p>
-                                <span className="bg-[#0bda73]/10 text-[#059669] dark:text-[#0bda73] text-[10px] font-bold px-2 py-0.5 rounded border border-[#0bda73]/20">{Math.min(100, velocityPercent)}% funded</span>
+                                <span className="bg-[#0bda73]/10 text-[#059669] dark:text-[#0bda73] text-[10px] font-bold px-2 py-0.5 rounded border border-[#0bda73]/20">{goalProgress.labelPercent}% funded</span>
                             </div>
-                            <h2 className="text-2xl font-bold text-[var(--color-text-main)] mb-4 flex flex-wrap items-baseline gap-x-2"><span className="whitespace-nowrap">{formatCurrency(totalSaved)}</span><span className="text-sm font-normal text-[var(--color-text-muted)] whitespace-nowrap">of {formatCurrency(totalTarget)}</span></h2>
+                            <h2 className="text-2xl font-bold text-[var(--color-text-main)] mb-4 flex flex-wrap items-baseline gap-x-2"><span className="whitespace-nowrap">{formatCurrency(totalSaved)}</span><span className="text-sm font-normal text-[var(--color-text-muted)] whitespace-nowrap">of {formatCurrency(displayedTarget)}</span></h2>
                             <div className="h-1.5 w-full bg-primary/5 dark:bg-white/5 rounded-full overflow-hidden">
-                                <div className="h-full bg-[#059669] dark:bg-[#0bda73] rounded-full" style={{ width: `${(totalSaved / totalTarget) * 100}%` }}></div>
+                                <div className="h-full bg-[#059669] dark:bg-[#0bda73] rounded-full" style={{ width: `${goalProgress.widthPercent}%` }}></div>
                             </div>
                         </div>
 
@@ -251,6 +251,7 @@ const GoalsScreen: React.FC = () => {
                                 )}
                                 {filteredGoals.map(goal => {
                                     const percent = goal.targetAmount > 0 ? Math.min(100, (goal.savedAmount / goal.targetAmount) * 100) : 0;
+                                    const fill = goalProgressFill(goal.color, '#a855f7');
                                     return (
                                         <div key={goal.id} className="p-6 rounded-2xl bg-[var(--color-background-surface)] border border-[var(--color-surface-border)] group hover:border-primary/50 dark:hover:border-primary/50 transition-colors relative overflow-hidden shadow-sm dark:shadow-none">
                                             <div className="flex justify-between items-start mb-6">
@@ -272,11 +273,11 @@ const GoalsScreen: React.FC = () => {
 
                                             <div className="flex flex-wrap gap-2 justify-between items-end mb-2">
                                                 <span className="text-2xl font-bold text-[var(--color-text-main)] whitespace-nowrap">{formatCurrency(goal.savedAmount)}</span>
-                                                <span className="text-xs text-[var(--color-text-muted)] whitespace-nowrap">Goal: {formatCurrency(goal.targetAmount)}</span>
+                                                <span className="text-xs text-[var(--color-text-muted)] whitespace-nowrap">Goal: {formatCurrency(goal.targetAmount ?? 0)}</span>
                                             </div>
 
                                             <div className="h-2 w-full bg-primary/5 dark:bg-[var(--color-background-dark)] rounded-full overflow-hidden mb-6">
-                                                <div className="h-full rounded-full transition-all duration-500" style={{ width: `${percent}%`, backgroundColor: goal.color || '#a855f7' }}></div>
+                                                <div className={`h-full rounded-full transition-all duration-500 ${fill.className ?? ''}`} style={{ width: `${percent}%`, backgroundColor: fill.backgroundColor }}></div>
                                             </div>
 
                                             <GoalPlanSummary goal={goal} />
