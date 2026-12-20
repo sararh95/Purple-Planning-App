@@ -331,7 +331,8 @@ test('R7 a removed live budget remains unselected when restored', async ({ page,
     await data.set('budgets/food', food);
     await expect(tile(dialog, 'Food')).toBeVisible();
     await expect(tile(dialog, 'Food')).not.toHaveCSS('background-color', green);
-    await expect(message(page, refusal)).toHaveCount(0);
+    await page.mouse.move(0, 0); // a hovered toast does not close
+    await expect(message(page, refusal)).toHaveCount(0, { timeout: 15_000 });
     await refuse(page, dialog, data, { name: 'Work Refund', notes });
     await saveFood(page, dialog, data, notes);
 });
