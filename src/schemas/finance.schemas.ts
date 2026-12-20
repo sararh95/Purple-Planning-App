@@ -246,8 +246,12 @@ const invoiceSchema = z.object({
     dueDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Date must be YYYY-MM-DD'),
     status: z.enum(['pending', 'paid']),
     transactionId: z.string().optional(),
-    paidDate: z.string().optional()
+    paidDate: z.string().optional(),
+    paidAmount: z.number().optional()
 });
+
+// The old payment trigger could replace a saved bill with a zero-dollar deposit.
+export const legacyZeroInvoiceSchema = invoiceSchema.extend({ amount: z.literal(0) });
 
 // Income Source Schema
 export const incomeSourceSchema = z.object({
