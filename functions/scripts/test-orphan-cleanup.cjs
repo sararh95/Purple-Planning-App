@@ -284,7 +284,7 @@ test('orphan dry run against isolated Firestore, Auth and Storage emulators', as
         await t.test('prints only the public lines directly and through the public log', () => {
             const direct = run();
             assertPrivate(direct);
-            assert.deepEqual(successLines(direct, false), expected);
+            assert.deepEqual(successLines(direct), expected); // a Google SDK MetadataLookupWarning on stderr is noise (BL-O320)
             const wrapped = run(args, { wrapped: true });
             assertPrivate(wrapped);
             assert.deepEqual(successLines(wrapped, false), expected);
