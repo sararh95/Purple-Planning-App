@@ -3,12 +3,12 @@ import { useNavigate } from 'react-router-dom';
 import { useFinance } from '../../context/FinanceContext';
 import { parseLocalDate, getTodayLocalDateString, formatLocalDateString } from '../../utils/dateUtils';
 import { getCurrentMonthId, formatCurrency } from '../../utils';
-import { Invoice, Transaction, MonthlyClosure } from '../../types';
+import { Budget, Invoice, Transaction, MonthlyClosure } from '../../types';
 import { analyzeBudgetHealth, BudgetInsight, suggestCategories, CategorySuggestion } from '../../services/ai/cloudAIService';
 import toast from 'react-hot-toast';
 import { dashboardBudgets } from '../../utils/dashboardData';
 import { cashAvailability } from '../../utils/cashAvailability';
-import { spendContribution, transactionMatchesBudget } from '../../../functions/src/budgetMatching';
+import { monthKeyOf, normaliseCategory, spendContribution, transactionMatchesBudget } from '../../../functions/src/budgetMatching';
 import { isLegacyMonthCarry } from '../../utils/budgetLogic';
 import { cardPaymentBreakdown } from '../../utils/spendingTotals';
 import { budgetDocId } from '../../utils/budgetId';
@@ -24,7 +24,16 @@ interface MonthEndWizardProps {
 
 type WizardStep = 'reconciliation' | 'income-audit' | 'credit-card-review' | 'financial-health' | 'budget-prep' | 'summary';
 type VarianceAction = MonthlyClosure['selectedAction'] | null;
+type BudgetPrepCard = BudgetInsight & {
+    budget: Budget;
+    rowKey: string;
+    offersUpdate: boolean;
+    duplicatePreview: boolean;
+};
 const INVALID_ADJUSTMENT_MESSAGE = 'Go back to Financial Health and enter a valid amount or clear the adjustment.';
+
+const budgetPrepRowKey = (budget: Budget) =>
+    budget.id ? `id:${budget.id}` : JSON.stringify([budget.month ?? '', budget.category]);
 
 const MonthEndWizard: React.FC<MonthEndWizardProps> = ({ month, onClose }) => {
     const navigate = useNavigate();
@@ -71,11 +80,11 @@ const MonthEndWizard: React.FC<MonthEndWizardProps> = ({ month, onClose }) => {
     };
 
     // Budget Prep State
-    const [budgetInsights, setBudgetInsights] = useState<BudgetInsight[]>([]);
+    const [budgetInsights, setBudgetInsights] = useState<BudgetPrepCard[]>([]);
 
     const [budgetActionMap, setBudgetActionMap] = useState<Record<string, 'keep' | 'update' | 'custom'>>({});
     const [customTexts, setCustomTexts] = useState<Record<string, string>>({});
-    const [editingCategory, setEditingCategory] = useState<string | null>(null);
+    const [editingBudgetKey, setEditingBudgetKey] = useState<string | null>(null);
     const [showCustomError, setShowCustomError] = useState(false);
     const [isLoadingInsights, setIsLoadingInsights] = useState(false);
 
@@ -272,40 +281,43 @@ const MonthEndWizard: React.FC<MonthEndWizardProps> = ({ month, onClose }) => {
         } finally { setIsSaving(false); }
     };
 
-    const fetchHealthInsights = async () => {
+    const openBudgetPrep = async (retainChoices: boolean) => {
         setIsLoadingInsights(true);
+        setStep('budget-prep');
+        setEditingBudgetKey(null);
+        setShowCustomError(false);
         try {
-            // Filter transactions for relevant period (e.g. current month)
-            const relevantTransactions = transactions.filter(t => {
-                const d = parseLocalDate(t.date);
-                return d >= startOfMonth && d <= endOfMonth;
-            });
+            const relevantTransactions = transactions.filter(row => monthKeyOf(row.date) === closureId);
 
-            // Filter budgets for the current month being closed
-            const year = month.getFullYear();
-            const m = String(month.getMonth() + 1).padStart(2, '0');
-            const closingMonthId = `${year}-${m}`;
+            // Preview keeps exact-name legacy eligibility, independent of the save selection.
             const currentBudgets = budgets.filter(b => {
-                // 1. Explicit match
-                if (b.month === closingMonthId) return true;
-
-                // 2. Legacy/Global (if no strict month set), but only if not overridden by a dated entry
+                if (b.month === closureId) return true;
                 if (!b.month) {
-                    const hasSpecificVersion = budgets.some(sb => sb.category === b.category && sb.month === closingMonthId);
+                    const hasSpecificVersion = budgets.some(sb => sb.category === b.category && sb.month === closureId);
                     return !hasSpecificVersion;
                 }
                 return false;
             });
 
-            const insights = await analyzeBudgetHealth(currentBudgets, relevantTransactions);
-            setBudgetInsights(insights);
-
-            // Default Action map: Keep everything unless Insight says otherwise?
-            // Actually, let's default to 'keep' so user explicitly opts in to changes.
-            const initialMap: Record<string, 'keep' | 'update'> = {};
-            insights.forEach(i => initialMap[i.categoryId] = 'keep');
-            setBudgetActionMap(initialMap);
-
+            const insights = await analyzeBudgetHealth(currentBudgets, relevantTransactions, undefined, incomeSources);
+            const copyRows = new Map(closingBudgets.map((budget: Budget) =>
+                [normaliseCategory(budget.category), budgetPrepRowKey(budget)] as const,
+            ));
+            const cards = currentBudgets.map((budget, index) => {
+                const insight = insights[index];
+                const rowKey = budgetPrepRowKey(budget);
+                const copyRowKey = copyRows.get(normaliseCategory(budget.category));
+                const duplicatePreview = copyRowKey !== undefined && copyRowKey !== rowKey;
+                const offersUpdate = Math.round(insight.suggestedLimit * 100) !== Math.round(budget.limit * 100);
+                return { ...insight, budget, rowKey, offersUpdate, duplicatePreview };
+            });
+            const rowKeys = new Set(cards.map(card => card.rowKey));
+            setBudgetInsights(cards);
+            setBudgetActionMap(previous => Object.fromEntries(cards.map(card => {
+                const action = retainChoices ? previous[card.rowKey] : undefined;
+                return [card.rowKey, action === 'custom' || (action === 'update' && card.offersUpdate) ? action : 'keep'] as const;
+            })));
+            setCustomTexts(previous => Object.fromEntries(Object.entries(previous).filter(([rowKey]) => rowKeys.has(rowKey))));
         } catch (error) {
             console.error("AI Analysis failed", error);
             toast.error("Failed to generate budget insights");
@@ -315,34 +327,50 @@ const MonthEndWizard: React.FC<MonthEndWizardProps> = ({ month, onClose }) => {
     };
 
     const customAmounts = Object.fromEntries(
-        Object.entries(customTexts).map(([category, text]) => [category, parseMoneyInput(text, false)] as const),
+        Object.entries(customTexts).map(([rowKey, text]) => [rowKey, parseMoneyInput(text, false)] as const),
     );
-    const isInvalidCustom = (category: string) =>
-        Boolean(customTexts[category]?.trim()) && customAmounts[category] === null;
+    const isInvalidCustom = (rowKey: string) =>
+        Boolean(customTexts[rowKey]?.trim()) && customAmounts[rowKey] === null;
 
-    const finishCustom = (category: string) => {
-        const invalid = isInvalidCustom(category);
+    const finishCustom = (rowKey: string) => {
+        const invalid = isInvalidCustom(rowKey);
         setShowCustomError(invalid);
         if (invalid) return;
-        setBudgetActionMap(prev => ({ ...prev, [category]: customAmounts[category] == null ? 'keep' : 'custom' }));
-        setEditingCategory(null);
+        setBudgetActionMap(prev => ({ ...prev, [rowKey]: customAmounts[rowKey] == null ? 'keep' : 'custom' }));
+        setEditingBudgetKey(null);
     };
 
     const handlePrepareBudgets = async () => {
         if (isSaving || isLoadingInsights) return;
-        const invalidCategory = Object.keys(budgetActionMap).find(category =>
-            budgetActionMap[category] === 'custom' && isInvalidCustom(category),
+        const invalidCard = budgetInsights.find(card =>
+            !card.duplicatePreview && budgetActionMap[card.rowKey] === 'custom' && isInvalidCustom(card.rowKey),
         );
-        if (invalidCategory !== undefined) {
-            setEditingCategory(invalidCategory);
+        if (invalidCard) {
+            setEditingBudgetKey(invalidCard.rowKey);
             setShowCustomError(true);
             return;
         }
         const nextMonth = formatLocalDateString(new Date(month.getFullYear(), month.getMonth() + 1, 1)).slice(0, 7);
-        const planned = closingBudgets.filter(budget => !budgets.some(existing => existing.month === nextMonth && existing.category === budget.category)).map(budget => {
-            const insight = budgetInsights.find(row => row.categoryId === budget.category);
-            const action = budgetActionMap[budget.category];
-            const limit = action === 'custom' ? customAmounts[budget.category] ?? budget.limit : action === 'update' ? insight?.suggestedLimit : budget.limit;
+        const missingBudgets: Budget[] = closingBudgets.filter(budget =>
+            !budgets.some(existing => existing.month === nextMonth && existing.category === budget.category),
+        );
+        const cardsByRow = new Map(budgetInsights.map(card => [card.rowKey, card]));
+        const hasStaleSelection = missingBudgets.some(budget => {
+            const card = cardsByRow.get(budgetPrepRowKey(budget));
+            return !card || card.duplicatePreview || card.budget.category !== budget.category ||
+                card.budget.limit !== budget.limit || card.budget.type !== budget.type;
+        });
+        if (hasStaleSelection) {
+            await openBudgetPrep(true);
+            toast('Closing budgets changed. Review the updated amounts before copying.');
+            return;
+        }
+        const planned = missingBudgets.map(budget => {
+            const rowKey = budgetPrepRowKey(budget);
+            const insight = cardsByRow.get(rowKey);
+            const action = budgetActionMap[rowKey];
+            const limit = action === 'custom' ? customAmounts[rowKey] ?? budget.limit
+                : action === 'update' && insight?.offersUpdate ? insight.suggestedLimit : budget.limit;
             return { ...budget, id: budgetDocId(budget.category, nextMonth), month: nextMonth, limit, spent: 0 };
         });
         setIsSaving(true);
@@ -1084,14 +1112,17 @@ const MonthEndWizard: React.FC<MonthEndWizardProps> = ({ month, onClose }) => {
                                             <span className="material-symbols-outlined text-blue-500">info</span>
                                             <div>
                                                 <div className="font-bold text-blue-500">Prepare Next Month’s Budgets</div>
-                                                <div className="text-[var(--color-text-muted)]">The displayed monthly budgets will be copied once. Existing next-month budgets are preserved.</div>
+                                                <div className="text-[var(--color-text-muted)]">Eligible budgets are copied once. Existing next-month budgets are preserved.</div>
                                             </div>
                                         </div>
 
                                         {/* Variable Category Adjustments */}
                                         {budgetInsights.map(insight => {
-                                            const customLimit = customAmounts[insight.categoryId];
-                                            return <div key={insight.categoryId} className="bg-[var(--color-background-main)] p-4 rounded-xl border border-[var(--color-surface-border)]">
+                                            const { rowKey } = insight;
+                                            const action = budgetActionMap[rowKey];
+                                            const editing = editingBudgetKey === rowKey;
+                                            const customLimit = customAmounts[rowKey];
+                                            return <div key={rowKey} className="bg-[var(--color-background-main)] p-4 rounded-xl border border-[var(--color-surface-border)]">
                                                 <div className="flex justify-between items-start mb-2">
                                                     <div>
                                                         <div className="font-bold text-[var(--color-text-main)] uppercase text-xs tracking-wider">{insight.categoryId}</div>
@@ -1109,38 +1140,38 @@ const MonthEndWizard: React.FC<MonthEndWizardProps> = ({ month, onClose }) => {
                                                     {/* KEEP BUTTON */}
                                                     <button
                                                         onClick={() => {
-                                                            setBudgetActionMap(prev => ({ ...prev, [insight.categoryId]: 'keep' }));
-                                                            setEditingCategory(null);
+                                                            setBudgetActionMap(prev => ({ ...prev, [rowKey]: 'keep' }));
+                                                            setEditingBudgetKey(null);
                                                         }}
-                                                        className={`flex-1 py-3 px-4 rounded-xl text-sm border transition-all flex items-center justify-center gap-2 ${budgetActionMap[insight.categoryId] === 'keep'
+                                                        className={`flex-1 py-3 px-4 rounded-xl text-sm border transition-all flex items-center justify-center gap-2 ${action === 'keep'
                                                             ? 'bg-[var(--color-surface-hover)] border-[var(--color-text-main)] text-[var(--color-text-main)] font-bold ring-1 ring-[var(--color-text-main)]/50'
                                                             : 'border-[var(--color-surface-border)] text-[var(--color-text-muted)] hover:bg-[var(--color-surface-hover)]'
                                                             }`}
                                                     >
-                                                        {budgetActionMap[insight.categoryId] === 'keep' && <span className="material-symbols-outlined text-[16px]">check_circle</span>}
-                                                        <span>Keep {formatCurrency(budgets.find(b => b.category === insight.categoryId)?.limit || 0)}</span>
+                                                        {action === 'keep' && <span className="material-symbols-outlined text-[16px]">check_circle</span>}
+                                                        <span>Keep {formatCurrency(insight.budget.limit)}</span>
                                                     </button>
 
                                                     {/* UPDATE BUTTON (if relevant) */}
-                                                    {insight.suggestedLimit !== (budgets.find(b => b.category === insight.categoryId)?.limit || 0) && (
+                                                    {insight.offersUpdate && (
                                                         <button
                                                             onClick={() => {
-                                                                setBudgetActionMap(prev => ({ ...prev, [insight.categoryId]: 'update' }));
-                                                                setEditingCategory(null);
+                                                                setBudgetActionMap(prev => ({ ...prev, [rowKey]: 'update' }));
+                                                                setEditingBudgetKey(null);
                                                             }}
-                                                            className={`flex-1 py-3 px-4 rounded-xl text-sm border transition-all flex items-center justify-center gap-2 ${budgetActionMap[insight.categoryId] === 'update'
+                                                            className={`flex-1 py-3 px-4 rounded-xl text-sm border transition-all flex items-center justify-center gap-2 ${action === 'update'
                                                                 ? 'bg-purple-500 text-white border-purple-500 font-bold shadow-md shadow-purple-500/20'
                                                                 : 'border-[var(--color-surface-border)] text-purple-500 hover:bg-purple-500/10'
                                                                 }`}
                                                         >
-                                                            {budgetActionMap[insight.categoryId] === 'update' && <span className="material-symbols-outlined text-[16px]">verified</span>}
+                                                            {action === 'update' && <span className="material-symbols-outlined text-[16px]">verified</span>}
                                                             <span>Update to {formatCurrency(insight.suggestedLimit)}</span>
                                                         </button>
                                                     )}
 
                                                     {/* CUSTOM EDIT BUTTON */}
-                                                    <div className={`relative ${editingCategory === insight.categoryId ? 'min-w-14 flex-[1.5]' : ''} transition-all duration-300`}>
-                                                        {editingCategory === insight.categoryId ? (
+                                                    <div className={`relative ${editing ? 'min-w-14 flex-[1.5]' : ''} transition-all duration-300`}>
+                                                        {editing ? (
                                                             <div className="flex items-center bg-[var(--color-background-surface)] border border-primary rounded-xl px-2 py-2.5 sm:px-3 animate-in fade-in zoom-in-95">
                                                                 <span className="text-slate-400 mr-1">$</span>
                                                                 <input
@@ -1149,33 +1180,33 @@ const MonthEndWizard: React.FC<MonthEndWizardProps> = ({ month, onClose }) => {
                                                                     autoFocus
                                                                     className="min-w-0 w-full bg-transparent outline-none font-bold text-[var(--color-text-main)]"
                                                                     placeholder="0.00"
-                                                                    value={customTexts[insight.categoryId] ?? ''}
-                                                                    aria-invalid={showCustomError && isInvalidCustom(insight.categoryId)}
-                                                                    onChange={(e) => setCustomTexts(prev => ({ ...prev, [insight.categoryId]: e.target.value }))}
-                                                                    onBlur={() => finishCustom(insight.categoryId)}
+                                                                    value={customTexts[rowKey] ?? ''}
+                                                                    aria-invalid={showCustomError && isInvalidCustom(rowKey)}
+                                                                    onChange={(e) => setCustomTexts(prev => ({ ...prev, [rowKey]: e.target.value }))}
+                                                                    onBlur={() => finishCustom(rowKey)}
                                                                     onKeyDown={(e) => {
-                                                                        if (e.key === 'Enter') finishCustom(insight.categoryId);
+                                                                        if (e.key === 'Enter') finishCustom(rowKey);
                                                                     }}
                                                                 />
                                                             </div>
                                                         ) : (
                                                             <button
                                                                 onClick={() => {
-                                                                    setEditingCategory(insight.categoryId);
+                                                                    setEditingBudgetKey(rowKey);
                                                                     setShowCustomError(false);
                                                                     setCustomTexts(prev => ({
                                                                         ...prev,
-                                                                        [insight.categoryId]: prev[insight.categoryId] || String(budgets.find(b => b.category === insight.categoryId)?.limit ?? 0),
+                                                                        [rowKey]: prev[rowKey] || String(insight.budget.limit),
                                                                     }));
-                                                                    setBudgetActionMap(prev => ({ ...prev, [insight.categoryId]: 'custom' }));
+                                                                    setBudgetActionMap(prev => ({ ...prev, [rowKey]: 'custom' }));
                                                                 }}
-                                                                className={`h-full min-w-[50px] px-3 rounded-xl border transition-all flex items-center justify-center hover:bg-[var(--color-surface-hover)] ${budgetActionMap[insight.categoryId] === 'custom'
+                                                                className={`h-full min-w-[50px] px-3 rounded-xl border transition-all flex items-center justify-center hover:bg-[var(--color-surface-hover)] ${action === 'custom'
                                                                     ? 'border-primary text-primary bg-primary/5 font-bold'
                                                                     : 'border-[var(--color-surface-border)] text-[var(--color-text-muted)]'
                                                                     }`}
                                                                 title="Custom Amount"
                                                             >
-                                                                {budgetActionMap[insight.categoryId] === 'custom' && customLimit != null ? (
+                                                                {action === 'custom' && customLimit != null ? (
                                                                     <span className="text-sm">{formatCurrency(customLimit)}</span>
                                                                 ) : (
                                                                     <span className="material-symbols-outlined text-[18px]">edit</span>
@@ -1184,8 +1215,11 @@ const MonthEndWizard: React.FC<MonthEndWizardProps> = ({ month, onClose }) => {
                                                         )}
                                                     </div>
                                                 </div>
-                                                {editingCategory === insight.categoryId && showCustomError && isInvalidCustom(insight.categoryId) && (
+                                                {editing && showCustomError && isInvalidCustom(rowKey) && (
                                                     <p role="alert" className="mt-2 text-xs text-rose-500">Enter a number of 0 or more.</p>
+                                                )}
+                                                {insight.duplicatePreview && (
+                                                    <p className="mt-2 text-xs text-[var(--color-text-muted)]">Preview only. Another budget in this category supplies next month’s limit.</p>
                                                 )}
                                             </div>;
                                         })}
@@ -1263,7 +1297,7 @@ const MonthEndWizard: React.FC<MonthEndWizardProps> = ({ month, onClose }) => {
                             if (step === 'budget-prep') setStep('financial-health');
                             if (step === 'summary') {
                                 setCloseProblem(null);
-                                setStep('budget-prep');
+                                void openBudgetPrep(true);
                             }
                         }}
                         disabled={step === 'reconciliation'}
@@ -1287,8 +1321,7 @@ const MonthEndWizard: React.FC<MonthEndWizardProps> = ({ month, onClose }) => {
                                 } else if (step === 'credit-card-review') {
                                     setStep('financial-health');
                                 } else if (step === 'financial-health') {
-                                    void fetchHealthInsights(); // Trigger AI analysis
-                                    setStep('budget-prep');
+                                    void openBudgetPrep(false);
                                 } else if (step === 'budget-prep') {
                                     void handlePrepareBudgets();
                                     // handlePrepareBudgets sets step to 'summary' on success

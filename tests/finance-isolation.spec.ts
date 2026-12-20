@@ -84,7 +84,7 @@ test('manual budget income adds carry once despite a legacy rollover row', async
     await load(page, 'alice', { monthlyClosures: [{ id: previous, effectsVersion: 1, carryAmount: 50 }], transactions: [{ id: 'legacy', date: `${month}-01`, type: 'income', amount: 50, category: 'Rollover Surplus', description: 'Surplus from prior month' }] });
     await page.getByRole('button', { name: 'Select Strategy', exact: true }).first().click();
     await page.getByPlaceholder('Enter amount').fill('1000');
-    await expect(page.getByText('Based on your history, we suggest budgeting with', { exact: false })).toContainText('$1,050');
+    await expect(page.getByText('The estimated amount available to budget this month is', { exact: false })).toContainText('$1,050');
 });
 
 test('refused debt target stays editable and saves no derived calendar rows', async ({ page }) => {
@@ -190,19 +190,84 @@ test('goal simulator commits monthly and one-time earmarks together and resets t
     await expect(page.getByPlaceholder('0', { exact: true })).toHaveValue('0');
 });
 
+const invoiceSource = { id: 'gig', name: 'Synthetic gig', type: 'gig', frequency: 'variable', expectedMonthly: 100, receivedThisMonth: 0 };
+const invoiceBill = { id: 'invoice', amount: 100, description: 'Synthetic invoice', dueDate: '2026-09-14' };
+const storedInvoiceSource = (page: Page) => page.evaluate(() => (window as any).firestoreHarness.record('users/alice/incomeSources/gig'));
+const invoiceTransactionWrites = (page: Page) => page.evaluate(() => (window as any).firestoreHarness.writes.filter((w: any) => w.path.includes('/transactions/')));
+
 test('concurrent invoice commands create only one source-linked income row', async ({ page }) => {
     await openHarness(page, 'invoice'); await switchUser(page, 'alice');
-    await load(page, 'alice', { incomeSources: [{ id: 'gig', name: 'Synthetic gig', type: 'gig', frequency: 'variable', expectedMonthly: 100, receivedThisMonth: 0,
-        pendingInvoices: [{ id: 'invoice', amount: 100, description: 'Synthetic invoice', dueDate: '2026-09-14', status: 'pending' }] }] });
+    await load(page, 'alice', { incomeSources: [{ ...invoiceSource, pendingInvoices: [{ ...invoiceBill, status: 'pending' }] }] });
     await page.getByRole('button', { name: 'Retry invoice', exact: true }).click();
     await expect(page.getByRole('button', { name: 'Invoice attempts complete' })).toBeVisible();
-    const writes = await page.evaluate(() => (window as any).firestoreHarness.writes.filter((w: any) => w.path.includes('/transactions/')));
+    const writes = await invoiceTransactionWrites(page);
     expect(new Set(writes.map((w: any) => w.path)).size).toBe(1);
-    expect(writes[0].value).toMatchObject({ sourceId: 'gig', linkedInvoiceId: 'invoice' });
+    expect(writes).toHaveLength(1);
+    const payment = await page.evaluate(path => (window as any).firestoreHarness.record(path), writes[0].path);
+    expect(payment).toMatchObject({ type: 'income', amount: 100, sourceId: 'gig', linkedInvoiceId: 'invoice' });
+    const expected = { ...invoiceBill, status: 'paid', paidAmount: 100, paidDate: payment.date, transactionId: payment.id };
+    const savedInvoice = async () => (await storedInvoiceSource(page)).pendingInvoices.find((row: { id: string }) => row.id === invoiceBill.id);
+    expect(await savedInvoice(), 'Record payment saves the deposit amount before the sibling is added').toEqual(expected);
     await page.getByRole('button', { name: 'Add another invoice' }).click();
-    await expect.poll(() => page.evaluate(() => (window as any).firestoreHarness.record('users/alice/incomeSources/gig').pendingInvoices.length)).toBe(2);
-    expect(await page.evaluate(() => (window as any).firestoreHarness.record('users/alice/incomeSources/gig').pendingInvoices[0].status)).toBe('paid');
+    await expect.poll(async () => (await storedInvoiceSource(page)).pendingInvoices.length).toBe(2);
+    expect(await savedInvoice(), 'adding a sibling preserves the saved amount received').toEqual(expected);
 });
+
+test('adding an invoice saves a pending bill and discards supplied payment fields', async ({ page }) => {
+    await openHarness(page, 'invoice'); await switchUser(page, 'alice');
+    const existing = { ...invoiceBill, status: 'paid', paidAmount: 90, paidDate: '2026-09-14', transactionId: 'existing-payment' };
+    await load(page, 'alice', { incomeSources: [{ ...invoiceSource, pendingInvoices: [existing] }] });
+    await page.getByRole('button', { name: 'Add invoice with supplied payment' }).click();
+    await expect(page.getByTestId('write-result')).toHaveText('true');
+    const { pendingInvoices } = await storedInvoiceSource(page);
+    expect(pendingInvoices.find((row: { id: string }) => row.id === 'supplied')).toEqual({
+        id: 'supplied', description: 'Invoice with supplied payment', amount: 50, dueDate: '2026-09-15', status: 'pending',
+    });
+    expect(pendingInvoices.find((row: { id: string }) => row.id === existing.id)).toEqual(existing);
+    expect(await invoiceTransactionWrites(page)).toEqual([]);
+});
+
+test('adding an invoice preserves a sibling paid by a numeric zero deposit', async ({ page }) => {
+    await openHarness(page, 'invoice'); await switchUser(page, 'alice');
+    const existing = { ...invoiceBill, status: 'paid', paidAmount: 0, paidDate: '2026-09-14', transactionId: 'zero-deposit' };
+    await load(page, 'alice', { incomeSources: [{ ...invoiceSource, pendingInvoices: [existing] }] });
+    await page.getByRole('button', { name: 'Add another invoice' }).click();
+    await expect.poll(async () => (await storedInvoiceSource(page)).pendingInvoices.length).toBe(2);
+    const { pendingInvoices } = await storedInvoiceSource(page);
+    expect(pendingInvoices.find((row: { id: string }) => row.id !== existing.id)).toMatchObject({ amount: 50, status: 'pending' });
+    expect(pendingInvoices.find((row: { id: string }) => row.id === existing.id)).toEqual(existing);
+});
+
+for (const amount of [70, 0]) {
+    test('legacy invoice with a stored bill of $' + amount + ' survives adding and deleting a sibling', async ({ page }) => {
+        await page.clock.setFixedTime(new Date('2026-09-14T12:00:00'));
+        await openHarness(page, 'income'); await switchUser(page, 'alice');
+        const legacy = { ...invoiceBill, amount, status: 'paid', paidDate: '2026-09-14', transactionId: 'legacy-deposit' };
+        const deposit = { id: legacy.transactionId, type: 'income', amount: amount === 0 ? 0 : 100, date: legacy.paidDate,
+            sourceId: invoiceSource.id, linkedInvoiceId: legacy.id, description: 'Legacy deposit', category: invoiceSource.name };
+        await load(page, 'alice', { incomeSources: [{ ...invoiceSource, pendingInvoices: [legacy] }], transactions: [deposit] });
+        const savedDeposit = () => page.evaluate(id => (window as any).firestoreHarness.record('users/alice/transactions/' + id), deposit.id);
+        await page.getByRole('button', { name: 'Add Invoice', exact: true }).first().click();
+        const modal = page.getByRole('dialog');
+        await modal.getByPlaceholder('e.g. Website Redesign Project').fill('Legacy bill sibling');
+        await modal.getByPlaceholder('0.00').fill('50');
+        await modal.locator('input[type="date"]').fill(legacy.dueDate);
+        await modal.getByRole('button', { name: 'Add Invoice', exact: true }).click();
+        // Wait for either completed result so validation refusal fails on the saved data.
+        const completion = page.getByText(/Amount must be positive|Invoice added/, { exact: false });
+        await expect.poll(async () => (await completion.count()) > 0 || (await modal.count()) === 0).toBe(true);
+        const added = await storedInvoiceSource(page);
+        expect(added.pendingInvoices, 'the sibling saves with the existing legacy invoice').toHaveLength(2);
+        expect(added.pendingInvoices.find((row: { id: string }) => row.id === legacy.id)).toEqual(legacy);
+        expect(added.pendingInvoices.find((row: { id: string }) => row.id !== legacy.id)).toMatchObject({ description: 'Legacy bill sibling', amount: 50, status: 'pending' });
+        expect(await savedDeposit()).toEqual(deposit);
+        await deliver(page, 'alice', 'incomeSources', [added]);
+        page.once('dialog', dialog => dialog.accept());
+        await page.getByTitle('Delete Invoice').click();
+        await expect.poll(async () => (await storedInvoiceSource(page)).pendingInvoices).toEqual([legacy]);
+        expect(await savedDeposit()).toEqual(deposit);
+    });
+}
 
 test('income refuses failed edits and retries a pending deposit without a second transaction identity', async ({ page }) => {
     await openHarness(page, 'income'); await switchUser(page, 'alice');

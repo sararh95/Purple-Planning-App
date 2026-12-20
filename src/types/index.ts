@@ -231,6 +231,7 @@ export interface Account {
 export interface Invoice {
     transactionId?: string;
     paidDate?: string;
+    paidAmount?: number;
     id: string;
     description: string;
     amount: number;

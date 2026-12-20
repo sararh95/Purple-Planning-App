@@ -33,8 +33,8 @@ const DashboardScreen: React.FC = () => {
     const userName = settings.userName || 'there';
 
     const [isAccountsModalOpen, setIsAccountsModalOpen] = useState(false);
-    const [selectedDate, setSelectedDate] = useState<Date | null>(null); // Don't filter by specific day
-    const [selectedMonth, setSelectedMonth] = useState<Date | null>(new Date()); // Default to current month
+    const [selectedDate, setSelectedDate] = useState<Date | null>(null);
+    const [selectedMonth, setSelectedMonth] = useState(() => new Date());
 
     // New State for Accounts Widget
     const [accountFilter, setAccountFilter] = useState<'all' | 'cash' | 'credit' | 'loans'>('all');
@@ -46,59 +46,34 @@ const DashboardScreen: React.FC = () => {
     // The state was never read either. Removed whole — the accounts widget's real
     // control is `accountFilter` above, which is untouched.
 
-    // eslint-disable-next-line @typescript-eslint/no-unused-vars
     const handleDateSelect = (date: Date) => {
         setSelectedDate(date);
-        if (import.meta.env.DEV) console.log('Selected date:', date.toLocaleDateString());
-        setSelectedMonth(new Date(date.getFullYear(), date.getMonth(), 1));
     };
 
     const handleMonthChange = (date: Date) => {
         setSelectedMonth(date);
-        setSelectedDate(null); // Clear date filter when changing months
+        setSelectedDate(null);
     };
 
-    // Filter transactions based on selected date OR month
-    const filteredTransactions = useMemo(() => {
-        if (selectedDate) {
-            // Filter by specific date
-            return transactions.filter(t => {
-                const [y, m, d] = t.date.split('-').map(Number);
-                return d === selectedDate.getDate() &&
-                    (m - 1) === selectedDate.getMonth() &&
-                    y === selectedDate.getFullYear();
-            });
-        } else if (selectedMonth) {
-            // Filter by month
-            return transactions.filter(t => {
-                const [y, m] = t.date.split('-').map(Number);
-                return (m - 1) === selectedMonth.getMonth() && y === selectedMonth.getFullYear();
-            });
-        }
+    const monthlyTransactions = useMemo(() => transactions.filter(t => {
+        const [year, month] = t.date.split('-').map(Number);
+        return month - 1 === selectedMonth.getMonth() && year === selectedMonth.getFullYear();
+    }), [transactions, selectedMonth]);
 
-        // No filter - show all transactions
-        return transactions;
-    }, [transactions, selectedDate, selectedMonth]);
-
-    // Derived Statistics - use filtered transactions
-    const totalIncome = useMemo(() => filteredTransactions.filter(t => t.type === 'income').reduce((sum, t) => sum + t.amount, 0), [filteredTransactions]);
-    const { spending: totalExpenses, debtPayments } = useMemo(() => spendingTotals(filteredTransactions, debts), [filteredTransactions, debts]);
+    const totalIncome = useMemo(() => monthlyTransactions.filter(t => t.type === 'income').reduce((sum, t) => sum + t.amount, 0), [monthlyTransactions]);
+    const { spending: totalExpenses, debtPayments } = useMemo(() => spendingTotals(monthlyTransactions, debts), [monthlyTransactions, debts]);
     const netSavings = totalIncome - totalExpenses;
 
     // Display copies only: chart components sum their amount fields. Original
     // rows still feed balances, budgets, obligations, calendar and all writes.
     const cashFlowTransactions = useMemo(() => transactions.map(t => t.type === 'expense'
         ? { ...t, amount: spendingTotals([t], debts).spending } : t), [transactions, debts]);
-    const breakdownTransactions = useMemo(() => filteredTransactions.map(t => ({ ...t, amount: spendingTotals([t], debts).spending }))
-        .filter(t => t.amount !== 0), [filteredTransactions, debts]);
+    const breakdownTransactions = useMemo(() => monthlyTransactions.map(t => ({ ...t, amount: spendingTotals([t], debts).spending }))
+        .filter(t => t.amount !== 0), [monthlyTransactions, debts]);
 
     // Trend Calculations (Month over Month)
     const trends = useMemo(() => {
-        const now = new Date();
-        const currentMonth = selectedDate?.getMonth() ?? (selectedMonth?.getMonth() ?? now.getMonth());
-        const currentYear = selectedDate?.getFullYear() ?? (selectedMonth?.getFullYear() ?? now.getFullYear());
-
-        const prevDate = new Date(currentYear, currentMonth - 1, 1);
+        const prevDate = shiftDashboardMonth(selectedMonth, -1);
         const prevMonth = prevDate.getMonth();
         const prevYear = prevDate.getFullYear();
 
@@ -120,7 +95,7 @@ const DashboardScreen: React.FC = () => {
             savings: calculateTrend(netSavings, prevSavings),
             debt: debtTrend
         };
-    }, [transactions, selectedDate, selectedMonth, totalIncome, totalExpenses, netSavings, debts]);
+    }, [transactions, selectedMonth, totalIncome, totalExpenses, netSavings, debts]);
 
     // BL-O54: one shared rule (src/utils/netWorth.ts). This screen used to leave
     // `bnpl` out of the asset EXCLUSION list while counting it as a liability,
@@ -131,35 +106,22 @@ const DashboardScreen: React.FC = () => {
         [accounts, debts]
     );
 
-    const targetDate = selectedDate || selectedMonth || new Date();
-    const monthKey = formatLocalDateString(targetDate).slice(0, 7);
+    const monthKey = formatLocalDateString(selectedMonth).slice(0, 7);
     const currentMonthKey = getTodayLocalDateString().slice(0, 7);
-    const filteredBudgets = useMemo(() => dashboardBudgets(budgets, filteredTransactions, monthKey, currentMonthKey), [budgets, filteredTransactions, monthKey, currentMonthKey]);
-    // Calendar Specific Data (Always Full Month Context)
-    const calendarTransactions = useMemo(() => {
-        const targetDate = selectedDate || selectedMonth || new Date();
-        const month = targetDate.getMonth();
-        const year = targetDate.getFullYear();
-        return transactions.filter(t => {
-            const [y, m] = t.date.split('-').map(Number);
-            return (m - 1) === month && y === year;
-        });
-    }, [transactions, selectedDate, selectedMonth]);
-
-    const calendarBudgets = useMemo(() => dashboardBudgets(budgets, calendarTransactions, monthKey, currentMonthKey), [budgets, calendarTransactions, monthKey, currentMonthKey]);
+    const monthlyBudgets = useMemo(() => dashboardBudgets(budgets, monthlyTransactions, monthKey, currentMonthKey), [budgets, monthlyTransactions, monthKey, currentMonthKey]);
 
     const { eventsByDay, monthlyStats } = useCalendarEvents({
         transactions,
         subscriptions,
         debts,
-        budgets: calendarBudgets, // Use calendarBudgets which has 'spent' calculated
-        currentDate: targetDate,
+        budgets: monthlyBudgets,
+        currentDate: selectedMonth,
         // BL-O185: every plan record, not active ones only. A finished plan's
         // installments stay in their month; the hook leaves refunded plans out.
         bnplPlans: bnplPlansIncludingHistory
     });
 
-    const budgetsOnTrack = useMemo(() => filteredBudgets.filter(b => b.spent <= b.limit).length, [filteredBudgets]);
+    const budgetsOnTrack = useMemo(() => monthlyBudgets.filter(b => b.spent <= b.limit).length, [monthlyBudgets]);
 
     // Merge accounts with credit cards derived from Debt Manager
     const mergedAccounts = useMemo(() => {
@@ -277,11 +239,11 @@ const DashboardScreen: React.FC = () => {
                     <p className="text-sm text-[var(--color-text-muted)] mb-3">Here's your financial overview</p>
 
                     {/* Month Navigation Control */}
-                    <div className="flex items-center gap-3">
+                    <div className="flex flex-wrap items-center gap-3">
                         <div className="flex items-center bg-[var(--color-background-surface)] border border-[var(--color-surface-border)] rounded-lg p-1 shadow-sm">
                             <button
                                 onClick={() => {
-                                    const newDate = shiftDashboardMonth(targetDate, -1);
+                                    const newDate = shiftDashboardMonth(selectedMonth, -1);
                                     handleMonthChange(newDate);
                                 }}
                                 className="p-1 hover:bg-[var(--color-surface-border)] rounded-md transition-colors group"
@@ -289,11 +251,11 @@ const DashboardScreen: React.FC = () => {
                                 <ChevronLeft size={18} className="text-[var(--color-text-muted)] group-hover:text-primary transition-colors" />
                             </button>
                             <span className="px-3 text-sm font-bold text-[var(--color-text-main)] min-w-[120px] text-center">
-                                {(selectedDate || selectedMonth || new Date()).toLocaleString('default', { month: 'long', year: 'numeric' })}
+                                {selectedMonth.toLocaleDateString('en-US', { month: 'long', year: 'numeric' })}
                             </span>
                             <button
                                 onClick={() => {
-                                    const newDate = shiftDashboardMonth(targetDate, 1);
+                                    const newDate = shiftDashboardMonth(selectedMonth, 1);
                                     handleMonthChange(newDate);
                                 }}
                                 className="p-1 hover:bg-[var(--color-surface-border)] rounded-md transition-colors group"
@@ -305,11 +267,11 @@ const DashboardScreen: React.FC = () => {
                         {selectedDate && (
                             <div className="flex items-center gap-2 px-3 py-1.5 bg-primary/10 text-primary rounded-lg border border-primary/20 animate-in fade-in slide-in-from-left-2">
                                 <span className="text-xs font-bold">
-                                    Displaying: {selectedDate.toLocaleDateString(undefined, { day: 'numeric' })}
+                                    Calendar day — {selectedDate.toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })}
                                 </span>
                                 <button
                                     aria-label="Clear selected day" onClick={() => setSelectedDate(null)}
-                                    className="hover:bg-primary/20 rounded-full p-0.5"
+                                    className="shrink-0 hover:bg-primary/20 rounded-full p-0.5"
                                 >
                                     <span className="material-symbols-outlined text-[14px]">close</span>
                                 </button>
@@ -345,7 +307,7 @@ const DashboardScreen: React.FC = () => {
                                 monthlyExpenses={totalExpenses}
                                 totalDebt={totalLiabilities}
                                 budgetsOnTrack={budgetsOnTrack}
-                                totalBudgets={filteredBudgets.length}
+                                totalBudgets={monthlyBudgets.length}
                                 netWorthChange={null} // Net Worth history not tracked yet
                             />
                         </div>
@@ -357,9 +319,9 @@ const DashboardScreen: React.FC = () => {
                                 monthlyExpenses={totalExpenses}
                                 netSavings={netSavings}
                                 totalDebt={totalLiabilities}
-                                incomeChange={selectedDate ? null : trends.income}
-                                expensesChange={selectedDate ? null : trends.expenses}
-                                savingsChange={selectedDate ? null : trends.savings}
+                                incomeChange={trends.income}
+                                expensesChange={trends.expenses}
+                                savingsChange={trends.savings}
                                 debtChange={null}
                             />
                             <div aria-label="Debt payments" className="mt-3 px-5 py-3 rounded-2xl bg-[var(--color-background-surface)] border border-[var(--color-surface-border)]">
@@ -371,7 +333,7 @@ const DashboardScreen: React.FC = () => {
 
                     {/* Row 2: Cash Flow Trend Chart (Full Width) */}
                     <div className="w-full">
-                        <CashFlowChart transactions={cashFlowTransactions} anchorDate={targetDate} />
+                        <CashFlowChart transactions={cashFlowTransactions} anchorDate={selectedMonth} />
                     </div>
 
                     {/* Row 3: Spending Breakdown + Net Worth Chart */}
@@ -384,12 +346,12 @@ const DashboardScreen: React.FC = () => {
                     <div className="grid grid-cols-1 xl:grid-cols-12 gap-6">
                         {/* Budget vs Actual Chart */}
                         <div className="xl:col-span-3">
-                            <BudgetComparison budgets={filteredBudgets} periodLabel={targetDate.toLocaleString('en-US', { month: 'long', year: 'numeric' })} />
+                            <BudgetComparison budgets={monthlyBudgets} periodLabel={selectedMonth.toLocaleString('en-US', { month: 'long', year: 'numeric' })} />
                         </div>
                         <div className="xl:col-span-9">
                             <CompactCalendar
                                 eventsByDay={eventsByDay}
-                                currentDate={targetDate}
+                                currentDate={selectedMonth}
                                 selectedDate={selectedDate}
                                 onDateSelect={handleDateSelect}
                                 onMonthChange={handleMonthChange}
@@ -406,7 +368,7 @@ const DashboardScreen: React.FC = () => {
                         {/* Monthly Obligations Tracker */}
                         <MonthlyObligationsCard
                             stats={monthlyStats}
-                            currentDate={targetDate}
+                            currentDate={selectedMonth}
                         />
 
                         {/* Deferred Funds (Replaces Goals) */}

@@ -1,8 +1,11 @@
 import React, { useState, useMemo } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
+import type { CalendarEvent } from '../hooks/useCalendarEvents';
+
+const isPaidDebtDue = (event: CalendarEvent) => event.isDebtDue && event.isPaid;
 
 const DailySummaryCard: React.FC<{
-    transactions: any[];
+    transactions: CalendarEvent[];
     date: Date;
     formatMoney: (amount: number) => string;
     expanded?: boolean;
@@ -11,6 +14,10 @@ const DailySummaryCard: React.FC<{
     // Determine displayed transactions based on expansion state
     const displayTransactions = expanded ? transactions : transactions.slice(0, 5);
     const hasMore = transactions.length > displayTransactions.length;
+    const dailyNet = transactions.reduce((sum, event) => {
+        if (isPaidDebtDue(event)) return sum;
+        return sum + (event.type === 'income' ? event.amount : -event.amount);
+    }, 0);
 
     return (
         <div className={`bg-[var(--color-background-surface)]/95 backdrop-blur-md border border-[var(--color-surface-border)] rounded-2xl shadow-2xl p-4 transition-all animate-in fade-in zoom-in-95 slide-in-from-bottom-2 duration-200 ${expanded ? '' : ''}`}>
@@ -42,9 +49,11 @@ const DailySummaryCard: React.FC<{
                                 )}
                             </div>
                         </div>
-                        <span className={`text-xs font-bold shrink-0 ${t.type === 'income' ? 'text-emerald-600 dark:text-emerald-400' : 'text-[var(--color-text-main)]'}`}>
-                            {t.type === 'income' ? '+' : '-'}${t.amount.toLocaleString()}
-                        </span>
+                        {!isPaidDebtDue(t) && (
+                            <span className={`text-xs font-bold shrink-0 ${t.type === 'income' ? 'text-emerald-600 dark:text-emerald-400' : 'text-[var(--color-text-main)]'}`}>
+                                {t.type === 'income' ? '+' : '-'}${t.amount.toLocaleString()}
+                            </span>
+                        )}
                     </div>
                 ))}
                 {hasMore && (
@@ -61,8 +70,8 @@ const DailySummaryCard: React.FC<{
             {!expanded && (
                 <div className="mt-3 pt-3 border-t border-[var(--color-surface-border)] flex justify-between items-center">
                     <span className="text-[9px] font-bold text-[var(--color-text-muted)] uppercase">Daily Net</span>
-                    <span className={`text-xs font-bold ${transactions.reduce((acc, t) => acc + (t.type === 'income' ? t.amount : -t.amount), 0) >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-red-500'}`}>
-                        {formatMoney(transactions.reduce((acc, t) => acc + (t.type === 'income' ? t.amount : -t.amount), 0))}
+                    <span className={`text-xs font-bold ${dailyNet >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-red-500'}`}>
+                        {formatMoney(dailyNet)}
                     </span>
                 </div>
             )}
@@ -71,7 +80,7 @@ const DailySummaryCard: React.FC<{
 };
 
 interface CompactCalendarProps {
-    eventsByDay: Map<number, any[]>;
+    eventsByDay: Map<number, CalendarEvent[]>;
     currentDate: Date; selectedDate: Date | null;
     onDateSelect?: (date: Date) => void;
     onMonthChange?: (date: Date) => void;
@@ -175,13 +184,15 @@ const CompactCalendar: React.FC<CompactCalendarProps> = React.memo(({ eventsByDa
                         }
 
                         const dayTransactions = eventsByDay.get(day) || [];
-                        const hasBill = dayTransactions.some(t => t.isRecurring && t.type === 'expense' && t.eventType !== 'bnpl' && t.eventType !== 'projected' && t.eventType !== 'subscription');
+                        const hasBill = dayTransactions.some(t => t.isRecurring && t.type === 'expense' &&
+                            t.eventType !== 'bnpl' && t.eventType !== 'projected' && t.eventType !== 'subscription' && t.eventType !== 'debt-payment');
                         const hasBNPL = dayTransactions.some(t => t.eventType === 'bnpl');
                         const hasProjected = dayTransactions.some(t => t.eventType === 'projected');
                         const hasSubscription = dayTransactions.some(t => t.eventType === 'subscription');
                         const hasBudget = dayTransactions.some(t => t.eventType === 'budget');
                         const hasIncome = dayTransactions.some(t => t.type === 'income');
                         const hasExpense = dayTransactions.some(t => t.type === 'expense' && !t.isRecurring && t.eventType !== 'projected' && t.eventType !== 'subscription');
+                        const hasDebtPayment = dayTransactions.some(t => t.eventType === 'debt-payment');
 
                         const hasPayment = hasBill || hasBNPL || hasProjected || hasSubscription || hasBudget;
 
@@ -235,7 +246,7 @@ const CompactCalendar: React.FC<CompactCalendarProps> = React.memo(({ eventsByDa
                                             }`}></div>
                                     )}
                                     {hasIncome && <div className="size-1 rounded-full bg-[#059669] dark:bg-[#0bda73]"></div>}
-                                    {hasExpense && !allPaid && <div className="size-1 rounded-full bg-orange-500"></div>}
+                                    {(hasDebtPayment || (hasExpense && !allPaid)) && <div className="size-1 rounded-full bg-orange-500"></div>}
                                 </div>
 
                                 {/* Tooltip - HIDDEN ON MOBILE/TOUCH via generic CSS detection (md:block) */}
@@ -253,7 +264,9 @@ const CompactCalendar: React.FC<CompactCalendarProps> = React.memo(({ eventsByDa
             {/* Mobile/Selected Detail View - ALWAYS VISIBLE when selected */}
             {selectedDate && selectedDayTransactions.length > 0 && (
                 <div className="mt-4 pt-4 border-t border-[var(--color-surface-border)] animate-in fade-in slide-in-from-top-2">
-                    <h4 className="text-xs font-bold text-[var(--color-text-muted)] uppercase mb-2">Selected Day Details</h4>
+                    <h4 className="text-xs font-bold text-[var(--color-text-muted)] mb-2">
+                        Selected Day Details — {selectedDate.toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })}
+                    </h4>
                     <DailySummaryCard transactions={selectedDayTransactions} date={selectedDate} formatMoney={formatMoney} expanded={true} />
                 </div>
             )}

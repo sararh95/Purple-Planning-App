@@ -122,17 +122,6 @@ const BudgetScreen: React.FC = () => {
         return true;
     };
 
-    const handleAnalyzeSpending = () => {
-        void toast.promise(
-            new Promise(resolve => setTimeout(resolve, 1500)),
-            {
-                loading: 'Analyzing spending patterns...',
-                success: 'Analysis complete! Recommendations updated.',
-                error: 'Analysis failed'
-            }
-        );
-    };
-
     const handleClearAllAllocations = async () => {
         if (isClearingAllocations) return;
         const monthBudgets = budgets.filter(budget => budget.month === selectedMonth);
@@ -702,28 +691,7 @@ const BudgetScreen: React.FC = () => {
                 ))}
             </div>
 
-            <div className="w-full rounded-2xl bg-primary/10 border border-primary/20 p-8 flex flex-col items-start relative overflow-clip md:overflow-hidden">
-                <div className="absolute top-[-50%] right-[-10%] w-[300px] h-[300px] bg-primary/20 dark:bg-primary/30 rounded-full blur-[80px]"></div>
-                <div className="flex items-center gap-2 mb-4 relative z-10">
-                    <span className="material-symbols-outlined text-primary dark:text-purple-400 text-[18px]">auto_awesome</span>
-                    <span className="text-xs font-bold text-primary dark:text-purple-400 uppercase tracking-widest">AI Assistant</span>
-                </div>
-                <div className="flex flex-col md:flex-row justify-between items-end w-full relative z-10 gap-6">
-                    <div>
-                        <h2 className="text-3xl font-bold text-[var(--color-text-main)] mb-2">Need help deciding?</h2>
-                        <p className="text-[var(--color-text-muted)] max-w-lg">
-                            Our AI can securely analyze your past spending patterns to suggest the method that will work best for you based on your actual behavior.
-                        </p>
-                    </div>
-                    <button
-                        onClick={handleAnalyzeSpending}
-                        className="flex items-center gap-2 px-6 py-3 bg-white hover:bg-slate-50 text-slate-900 rounded-xl font-bold transition-colors shadow-lg shadow-black/5 whitespace-nowrap"
-                    >
-                        <span className="material-symbols-outlined text-[20px]">analytics</span>
-                        Analyze My Spending
-                    </button>
-                </div>
-            </div>
+            <p className="text-sm text-[var(--color-text-muted)]">Spending analysis is not available yet.</p>
         </div>
     );
 
@@ -737,17 +705,11 @@ const BudgetScreen: React.FC = () => {
                 </p>
             </div>
 
-            {/* AI Insight */}
-            <div className="w-full rounded-xl bg-primary/10 border border-primary/20 p-5 flex items-start gap-4 mb-8">
-                <div className="size-10 rounded-full bg-primary/10 dark:bg-primary/20 flex items-center justify-center flex-shrink-0">
-                    <span className="material-symbols-outlined text-primary text-[20px]">auto_awesome</span>
-                </div>
-                <div>
-                    <h3 className="text-sm font-bold text-[var(--color-text-main)] mb-1">AI Insight</h3>
-                    <p className="text-sm text-[var(--color-text-muted)]">
-                        Based on your history, we suggest budgeting with <span className="text-[var(--color-text-main)] font-bold">{formatCurrency(totalIncome)}</span> to stay safe.
-                    </p>
-                </div>
+            <div className="w-full rounded-xl bg-primary/10 border border-primary/20 p-5 mb-8">
+                <h3 className="text-sm font-bold text-[var(--color-text-main)] mb-1">Monthly Budget Estimate</h3>
+                <p className="text-sm text-[var(--color-text-muted)]">
+                    The estimated amount available to budget this month is <span className="text-[var(--color-text-main)] font-bold">{formatCurrency(totalIncome)}</span>.
+                </p>
             </div>
 
             {/* Variable Income Options */}
@@ -1018,7 +980,7 @@ const BudgetScreen: React.FC = () => {
                                 onClick={handleAutoGenerateCategories}
                                 className="text-xs font-bold text-white flex items-center gap-1 hover:opacity-90 transition-all bg-gradient-to-r from-primary to-purple-600 border border-white/10 px-3 py-1.5 rounded-lg shadow-lg shadow-primary/20"
                             >
-                                <span className="material-symbols-outlined text-[16px]">auto_awesome</span> AI Auto-Generate
+                                <span className="material-symbols-outlined text-[16px]">manage_search</span> Scan for Missing Categories
                             </button>
                         )}
                         <button onClick={() => handleAddCategory()} className="text-xs font-bold text-white flex items-center gap-1 hover:opacity-90 transition-colors bg-primary-dark border border-white/10 px-3 py-1.5 rounded-lg">
@@ -1568,10 +1530,6 @@ const BudgetScreen: React.FC = () => {
                         <span className="hidden sm:inline">Import Subs</span>
                     </button>
 
-                    <button className="p-2 text-[var(--color-text-muted)] hover:text-primary dark:hover:text-white transition-colors relative">
-                        <span className="material-symbols-outlined filled">notifications</span>
-                        <span className="absolute top-2 right-2 size-2 bg-red-500 rounded-full border border-[var(--color-background-light)] dark:border-[var(--color-background-dark)]"></span>
-                    </button>
                     <div className="size-8 rounded-full bg-gradient-to-tr from-primary to-purple-400 p-0.5">
                         <div className="size-full rounded-full bg-[var(--color-background-light)] dark:bg-[var(--color-background-dark)] flex items-center justify-center text-xs font-bold">
                             TE

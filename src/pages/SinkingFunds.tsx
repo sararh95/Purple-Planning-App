@@ -8,6 +8,7 @@ import {
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { editedGoalMonthly, averageGoalContribution, goalPlan } from '../utils/goalPlan';
+import { goalProgressFill } from '../utils/goalProgress';
 import GoalContributionModal from '../components/GoalContributionModal';
 import GoalPlanSummary from '../components/GoalPlanSummary';
 import { Modal } from '../components/modals/Modal';
@@ -237,7 +238,9 @@ const CreateFundModal = ({ editingFund, onSave, onCancel }: { editingFund: Sinki
 
 // 2. Fund Card (Refined Visuals)
 const FundCard = React.memo(({ fund, onEdit, onContribute }: { fund: SinkingFund; onEdit: (f: SinkingFund) => void; onContribute: (id: string) => void }) => {
-    const percentage = useMemo(() => Math.min(100, Math.round((fund.currentAmount / fund.targetAmount) * 100)), [fund.currentAmount, fund.targetAmount]);
+    const percentage = useMemo(() => fund.targetAmount == null
+        ? 0
+        : Math.min(100, Math.round((fund.currentAmount / fund.targetAmount) * 100)), [fund.currentAmount, fund.targetAmount]);
 
     const daysLeft = useMemo(() => {
         if (!fund.dueDate) return null;
@@ -251,6 +254,7 @@ const FundCard = React.memo(({ fund, onEdit, onContribute }: { fund: SinkingFund
     // Segmented Progress Bar Calculation (10 bars)
     const totalSegments = 10;
     const filledSegments = Math.round((percentage / 100) * totalSegments);
+    const fill = goalProgressFill(fund.color);
 
     return (
         <div className="p-6 rounded-3xl bg-[var(--color-background-surface)] border border-[var(--color-surface-border)] hover:border-purple-200 dark:hover:border-white/10 hover:shadow-xl hover:shadow-purple-500/10 dark:hover:shadow-[0_0_30px_-5px_rgba(139,92,246,0.15)] transition-all group relative overflow-hidden flex flex-col justify-between min-h-[220px]">
@@ -281,7 +285,7 @@ const FundCard = React.memo(({ fund, onEdit, onContribute }: { fund: SinkingFund
                 <div className="mb-6">
                     <div className="flex justify-between items-end mb-2">
                         <div className="text-3xl font-bold text-purple-950 dark:text-white tracking-tight">${fund.currentAmount.toLocaleString()}</div>
-                        <div className="text-xs font-bold text-[var(--color-text-muted)] mb-1.5">of ${fund.targetAmount.toLocaleString()}</div>
+                        <div className="text-xs font-bold text-[var(--color-text-muted)] mb-1.5">of ${(fund.targetAmount ?? 0).toLocaleString()}</div>
                     </div>
 
                     {/* Segmented Progress Bar */}
@@ -289,7 +293,8 @@ const FundCard = React.memo(({ fund, onEdit, onContribute }: { fund: SinkingFund
                         {Array.from({ length: totalSegments }).map((_, i) => (
                             <div
                                 key={i}
-                                className={`h-full flex-1 rounded-full transition-all duration-500 ${i < filledSegments ? fund.color.replace('text-', 'bg-') : 'bg-purple-100 dark:bg-white/10'}`}
+                                className={`h-full flex-1 rounded-full transition-all duration-500 ${i < filledSegments ? (fill.className ?? '') : 'bg-purple-100 dark:bg-white/10'}`}
+                                style={i < filledSegments ? { backgroundColor: fill.backgroundColor } : undefined}
                             ></div>
                         ))}
                     </div>
