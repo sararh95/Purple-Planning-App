@@ -323,6 +323,7 @@ for (const route of routes) {
                 await expect(widgetCard).toBeVisible();
                 console.log('R6c separate Planning widget: ' + await widgetCard.locator('span.whitespace-nowrap').allTextContents());
             } else {
+                await setLightTheme(page, data);
                 await expect.soft(display.getByText('$50', { exact: true })).toBeVisible();
                 await expect.soft(display.getByText('of $0', { exact: true })).toBeVisible();
                 await checkSegments(display, 0);
