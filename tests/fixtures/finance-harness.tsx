@@ -114,6 +114,17 @@ function Probe() {
         {mode === 'income' && !finance.loading && <IncomeScreen />}
         {mode === 'available' && !finance.loading && <><div data-testid="available-widget"><SafeToSpendWidget /></div><ExpensesScreen /></>}
         {mode === 'invoice' && <><button onClick={async () => { await Promise.all([finance.payInvoice('gig', 'invoice', '2026-09-14'), finance.payInvoice('gig', 'invoice', '2026-09-14')]); setPaymentDone(true); }}>{paymentDone ? 'Invoice attempts complete' : 'Retry invoice'}</button><button onClick={() => finance.addInvoice('gig', { amount: 50, description: 'Other invoice', dueDate: '2026-09-15', status: 'pending' })}>Add another invoice</button></>}
+        {mode === 'invoice' && <>
+            <output data-testid="write-result">{writeResult}</output>
+            <button onClick={async () => {
+                const invoice = {
+                    description: 'Invoice with supplied payment', amount: 50, dueDate: '2026-09-15',
+                    status: 'paid' as const, paidAmount: 60, paidDate: '2026-09-14', transactionId: 'stale-payment',
+                };
+                const saved = await finance.addInvoice('gig', invoice, 'supplied');
+                setWriteResult(String(saved));
+            }}>Add invoice with supplied payment</button>
+        </>}
     </>;
 }
 createRoot(document.getElementById('root')!).render(<TestAuth><FinanceProvider><MemoryRouter><Probe /></MemoryRouter></FinanceProvider></TestAuth>);

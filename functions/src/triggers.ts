@@ -152,9 +152,13 @@ export const onTransactionWrite = onDocumentWritten(
                         if (!touched.has(invoice.id)) return invoice;
                         const payments = rows.filter(row => row.type === 'income' && row.sourceId === sourceId && row.linkedInvoiceId === invoice.id)
                             .sort((a, b) => String(a.date).localeCompare(String(b.date)));
-                        const { paidDate: _date, transactionId: _transaction, ...rest } = invoice;
-                        return payments.length ? { ...rest, status: 'paid', amount: dollars(payments.reduce((sum, row) => sum + cents(row.amount), 0)),
-                            paidDate: payments[payments.length - 1].date, transactionId: payments[payments.length - 1].id } : { ...rest, status: 'pending' };
+                        const { paidAmount: _amount, paidDate: _date, transactionId: _transaction, ...rest } = invoice;
+                        const latest = payments[payments.length - 1];
+                        return latest ? {
+                            ...rest, status: 'paid',
+                            paidAmount: dollars(payments.reduce((sum, row) => sum + cents(row.amount), 0)),
+                            paidDate: latest.date, transactionId: latest.id,
+                        } : { ...rest, status: 'pending' };
                     }) });
                 }
             }
