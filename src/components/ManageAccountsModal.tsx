@@ -187,7 +187,9 @@ const AccountsEditor: React.FC<AccountsEditorProps> = ({ onClose, initialView = 
     };
 
     const handleDelete = (id: string) => {
-        if (confirm('Are you sure you want to delete this account?')) {
+        const linkedDebt = debts.find(debt => debt.linkedAccountId === id);
+        const question = 'Are you sure you want to delete this account?';
+        if (confirm(linkedDebt ? `${question} This also deletes 1 linked debt.` : question)) {
             deleteAccount(id);
         }
     };
