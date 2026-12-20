@@ -174,9 +174,9 @@ for (const route of routes) {
             if (fixture.stored !== undefined) amounts.color = fixture.stored;
             const { data, goals: [goal] } = await seed(page, request, fixture.label, [amounts]);
             const before = fixture.persist ? await snapshot(data) : undefined;
+            await setLightTheme(page, data);
             await openRoute(page, route);
             await expect(goalName(page, route, goal.name)).toBeVisible();
-            await setLightTheme(page, data);
             const display = goalDisplay(page, route, goal.name);
             if (route === 'sinking-funds') await checkSegments(display, 5, fixture.paint);
             else await checkHalfBar(display, route, fixture.paint);
@@ -300,6 +300,7 @@ for (const route of routes) {
         page.on('pageerror', error => renderErrors.push(error.message));
         const boundary = page.getByRole('heading', { name: 'Something went wrong', exact: true });
         const namedGoal = goalName(page, route, goal.name);
+        if (route === 'sinking-funds') await setLightTheme(page, data);
         await openRoute(page, route);
         await expect(namedGoal.or(boundary)).toBeVisible();
         const initialRenderError = await boundary.isVisible();
@@ -323,7 +324,6 @@ for (const route of routes) {
                 await expect(widgetCard).toBeVisible();
                 console.log('R6c separate Planning widget: ' + await widgetCard.locator('span.whitespace-nowrap').allTextContents());
             } else {
-                await setLightTheme(page, data);
                 await expect.soft(display.getByText('$50', { exact: true })).toBeVisible();
                 await expect.soft(display.getByText('of $0', { exact: true })).toBeVisible();
                 await checkSegments(display, 0);
