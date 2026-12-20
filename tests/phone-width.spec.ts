@@ -309,11 +309,10 @@ test('Budget month picker clears the brand and actions at 390px in both views', 
         ...controls,
         Brand: brand,
         'Import Subs': importSubs,
-        Notifications: button(actions, 'notifications'),
         Avatar: parent(actions.getByText('TE', { exact: true })),
     }, {
         'Month picker': { box: picker, items: Object.keys(controls), excludes: ['Brand', 'Budget actions'] },
-        'Budget actions': { box: actions, items: ['Import Subs', 'Notifications', 'Avatar'] },
+        'Budget actions': { box: actions, items: ['Import Subs', 'Avatar'] },
     }, ['Previous month', 'Next month', 'Import Subs']);
     const checkArrows = async () => {
         const original = await monthLabel.innerText();

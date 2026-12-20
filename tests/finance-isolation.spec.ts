@@ -84,7 +84,7 @@ test('manual budget income adds carry once despite a legacy rollover row', async
     await load(page, 'alice', { monthlyClosures: [{ id: previous, effectsVersion: 1, carryAmount: 50 }], transactions: [{ id: 'legacy', date: `${month}-01`, type: 'income', amount: 50, category: 'Rollover Surplus', description: 'Surplus from prior month' }] });
     await page.getByRole('button', { name: 'Select Strategy', exact: true }).first().click();
     await page.getByPlaceholder('Enter amount').fill('1000');
-    await expect(page.getByText('Based on your history, we suggest budgeting with', { exact: false })).toContainText('$1,050');
+    await expect(page.getByText('The estimated amount available to budget this month is', { exact: false })).toContainText('$1,050');
 });
 
 test('refused debt target stays editable and saves no derived calendar rows', async ({ page }) => {
