@@ -516,7 +516,7 @@ test('G1 a completed user cannot open any exact setup URL variant', async ({ pag
     await signIn(page, fixture);
     await confirmation(page, fixture.uid);
     await showAccount(page, fixture.account);
-    for (const hash of [setupHash, '#/onboarding/', '#/ONBOARDING']) {
+    for (const hash of [setupHash, '#/onboarding/', '#/ONBOARDING', '#/%6Fnboarding']) {
         const attempted = await page.evaluate(hash => {
             location.hash = hash;
             return location.hash;

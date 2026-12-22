@@ -1,4 +1,4 @@
-import { matchPath, Navigate, Outlet, useLocation } from 'react-router-dom';
+import { Navigate, Outlet, useLocation, useMatch } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useFinance } from '../context/FinanceContext';
 import { SkeletonPage } from './ui/Skeleton';
@@ -39,6 +39,7 @@ export const ProtectedRoute = () => {
     const { user, loading } = useAuth();
     const { onboardingCompleted, onboardingConfirmed, loading: financeLoading, syncError } = useFinance();
     const location = useLocation();
+    const onSetupRoute = useMatch('/onboarding');
 
     if (!loading && user && syncError) {
         return <FinanceRecovery message={syncError} role="alert" />;
@@ -54,7 +55,6 @@ export const ProtectedRoute = () => {
     }
 
     const needsOnboarding = !onboardingCompleted && !SKIP_ONBOARDING;
-    const onSetupRoute = matchPath('/onboarding', location.pathname);
 
     if (needsOnboarding && !onSetupRoute) {
         return <Navigate to="/onboarding" replace />;
