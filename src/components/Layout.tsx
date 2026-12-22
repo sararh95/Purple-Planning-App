@@ -1,5 +1,6 @@
 import React, { useEffect, Suspense } from 'react';
-import { Outlet, useLocation, useNavigate } from 'react-router-dom';
+import { Link, Outlet, useLocation, useMatch, useNavigate } from 'react-router-dom';
+import ErrorBoundary from './ErrorBoundary';
 import Sidebar from './Sidebar';
 import { SkeletonPage } from './ui/Skeleton';
 import { useFinance } from '../context/FinanceContext';
@@ -14,6 +15,7 @@ const Layout: React.FC = () => {
     const { onboardingCompleted, loading, subscriptions } = useFinance();
     const { user } = useAuth();
     const location = useLocation();
+    const isDashboard = useMatch('/dashboard') !== null;
     const navigate = useNavigate();
 
     // Onboarding redirects now live solely in ProtectedRoute.
@@ -64,9 +66,21 @@ const Layout: React.FC = () => {
                     content area swaps. The outer boundary stays where it is: it still
                     covers Login, Privacy, Terms and Onboarding, which render outside
                     this Layout. */}
-                <Suspense fallback={<SkeletonPage />}>
-                    <Outlet />
-                </Suspense>
+                <ErrorBoundary
+                    key={location.pathname}
+                    pageRecovery={
+                        <Link
+                            to={isDashboard ? '/income' : '/dashboard'}
+                            className="mt-6 inline-flex rounded-lg bg-purple-600 px-6 py-3 font-semibold text-white hover:bg-purple-700"
+                        >
+                            {isDashboard ? 'Go to Income' : 'Go to Dashboard'}
+                        </Link>
+                    }
+                >
+                    <Suspense fallback={<SkeletonPage />}>
+                        <Outlet />
+                    </Suspense>
+                </ErrorBoundary>
             </div>
         </div>
     );

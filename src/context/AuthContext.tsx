@@ -141,17 +141,20 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     };
 
     const resetPassword = async (email: string) => {
+        // Deliberately vague for both accepted and unknown-account outcomes —
+        // don't leak which emails are registered.
+        const resetConfirmation = 'If an account exists for that email, a reset link is on its way.';
         try {
             await sendPasswordResetEmail(auth, email);
-            toast.success('Password reset email sent. Check your inbox!');
+            toast.success(resetConfirmation);
         } catch (error: any) {
             if (import.meta.env.DEV) console.error('Error sending reset email');
-            if (error.code === 'auth/invalid-email') {
+            if (error?.code === 'auth/invalid-email') {
                 toast.error('Invalid email address');
+            } else if (error?.code === 'auth/user-not-found') {
+                toast.success(resetConfirmation);
             } else {
-                // Deliberately vague for unknown accounts — don't leak which
-                // emails are registered.
-                toast.success('If an account exists for that email, a reset link is on its way.');
+                toast.error('Could not request a password reset. Please try again.');
             }
         }
     };
