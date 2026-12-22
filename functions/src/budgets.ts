@@ -67,7 +67,11 @@ export const reconcileBudgetsDaily = onSchedule(
         const userRefs = await db.collection("users").listDocuments();
         let total = 0;
         for (const ref of userRefs) {
-            total += await reconcileBudgetsForUser(db, ref.id);
+            try {
+                total += await reconcileBudgetsForUser(db, ref.id);
+            } catch {
+                console.error(`[reconcileBudgetsDaily] Failed for ${ref.id}`);
+            }
         }
         console.log(`[reconcileBudgetsDaily] ${userRefs.length} users, ${total} budgets corrected`);
     }
