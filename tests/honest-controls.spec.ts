@@ -16,8 +16,12 @@ type FinanceData = Awaited<ReturnType<typeof financeEmulator>>;
 async function account(page: Page, request: APIRequestContext) {
     await signUp(page, 'honest-controls');
     const data = await financeEmulator(page, request);
-    // Let new-account defaults finish before replacing them with a fixture.
-    await expect.poll(() => data.get(preferencesPath)).not.toBeNull();
+    await data.set(preferencesPath, {
+        theme: 'dark',
+        currency: 'USD',
+        emailNotifications: false,
+        microSavings: { isActive: false, maxDaily: 5, buffer: 100 },
+    });
     await settleWrites(page);
     return data;
 }
