@@ -1,7 +1,6 @@
 import React, { useState } from 'react';
 import toast from 'react-hot-toast';
 import { useAuth } from '../context/AuthContext';
-import { useSettings } from '../hooks/useSettings';
 import SnapshotsManager from '../components/SnapshotsManager';
 import DataExportCard from '../components/DataExportCard';
 // import RemindersCard from '../components/RemindersCard'; // dormant (see below)
@@ -14,18 +13,6 @@ const SettingsScreen: React.FC = () => {
     // instant, and firing it twice would race the redirect.
     const [isClearing, setIsClearing] = useState(false);
     const { user } = useAuth();
-    const { settings, updateSettings } = useSettings();
-
-    // Both awaited so the promise is not floating; updateSettings reverts its own
-    // optimistic state and toasts on failure, so there is nothing to add here.
-    const handleCurrencyChange = async (newCurrency: string) => {
-        await updateSettings({ currency: newCurrency });
-    };
-
-    const handleNotificationsToggle = async (checked: boolean) => {
-        await updateSettings({ emailNotifications: checked });
-    };
-
     return (
         <>
             <header className="flex flex-col md:flex-row md:items-center justify-between border-b border-[var(--color-surface-border)] px-6 py-5 bg-[var(--color-background-light)] dark:bg-[var(--color-background-dark)] z-10 shrink-0">
@@ -57,7 +44,6 @@ const SettingsScreen: React.FC = () => {
                                     {user?.email || 'No email'}
                                 </p>
                             </div>
-                            <button className="ml-auto max-md:shrink-0 px-4 py-2 border border-[var(--color-surface-border)] rounded-lg text-xs font-bold hover:bg-[var(--color-surface-border)]/50 transition-colors">Edit</button>
                         </div>
                     </div>
 
@@ -79,43 +65,6 @@ const SettingsScreen: React.FC = () => {
 
                     {/* Account deletion */}
                     <DangerZoneCard />
-
-                    {/* App Preferences */}
-                    <div className="p-6 rounded-2xl bg-[var(--color-background-surface)] border border-[var(--color-surface-border)]">
-                        <h3 className="text-lg font-bold text-[var(--color-text-main)] mb-4">Preferences</h3>
-
-                        <div className="flex items-center justify-between py-3 border-b border-[var(--color-surface-border)]">
-                            <div>
-                                <h4 className="font-bold text-sm text-[var(--color-text-main)]">Currency</h4>
-                                <p className="text-xs text-[var(--color-text-muted)]">Display currency for all amounts</p>
-                            </div>
-                            <select
-                                value={settings.currency}
-                                onChange={(e) => handleCurrencyChange(e.target.value)}
-                                className="bg-[var(--color-background-light)] border border-[var(--color-surface-border)] rounded px-2 py-1 text-xs font-bold"
-                            >
-                                <option value="USD">USD ($)</option>
-                                <option value="EUR">EUR (€)</option>
-                                <option value="GBP">GBP (£)</option>
-                            </select>
-                        </div>
-
-                        <div className="flex items-center justify-between py-3 border-b border-[var(--color-surface-border)]">
-                            <div>
-                                <h4 className="font-bold text-sm text-[var(--color-text-main)]">Email Notifications</h4>
-                                <p className="text-xs text-[var(--color-text-muted)]">Weekly summaries and alerts</p>
-                            </div>
-                            <label className="relative inline-flex items-center cursor-pointer">
-                                <input
-                                    type="checkbox"
-                                    checked={settings.emailNotifications}
-                                    onChange={(e) => handleNotificationsToggle(e.target.checked)}
-                                    className="sr-only peer"
-                                />
-                                <div className="w-11 h-6 bg-gray-300 peer-focus:outline-none peer-focus:ring-2 peer-focus:ring-primary rounded-full peer dark:bg-gray-700 peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all dark:border-gray-600 peer-checked:bg-primary"></div>
-                            </label>
-                        </div>
-                    </div>
 
                     {/* "Cloud Sync / Migrate to Cloud" card removed (BL-031):
                         it migrated localStorage-era data that logout now wipes

@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { db } from '../config/firebase';
 import { doc, onSnapshot, setDoc } from 'firebase/firestore';
@@ -36,6 +36,7 @@ export const useSettings = () => {
     const { user } = useAuth();
     const [settings, setSettings] = useState<UserSettings>(DEFAULT_SETTINGS);
     const [loading, setLoading] = useState(true);
+    const missingSnapshotCount = useRef(0);
 
     useEffect(() => {
         if (!user) {
@@ -45,20 +46,11 @@ export const useSettings = () => {
 
         const ref = doc(db, 'users', user.uid, 'settings', SETTINGS_DOC);
         const unsubscribe = onSnapshot(ref, (snap) => {
-            if (snap.exists()) {
-                const data = snap.data();
-                const next = mapSettingsDoc(data);
-                setSettings(next);
-                applyTheme(next.theme);
-            } else {
-                // New user: seed defaults with merge so we never clobber
-                // fields another writer (e.g. completeOnboarding) adds first.
-                setDoc(ref, DEFAULT_SETTINGS, { merge: true }).catch(error => {
-                    // Deliberately quiet: the user did not ask for anything here,
-                    // and the defaults are already applied in local state.
-                    console.error('[useSettings] Failed to seed default settings', error);
-                });
-            }
+            const exists = snap.exists();
+            if (!exists) missingSnapshotCount.current += 1;
+            const next = exists ? mapSettingsDoc(snap.data()) : DEFAULT_SETTINGS;
+            setSettings(next);
+            applyTheme(next.theme);
             setLoading(false);
         });
 
@@ -69,6 +61,7 @@ export const useSettings = () => {
         if (!user) return false;
 
         const previous = settings;
+        const missingSnapshotsAtSave = missingSnapshotCount.current;
         setSettings(prev => ({ ...prev, ...updates }));
         // Applied BEFORE the await: the theme should switch the instant it is
         // toggled, not after a Firestore round-trip. Rolled back below if the
@@ -91,6 +84,10 @@ export const useSettings = () => {
             // new setting indefinitely while the stored one never changed.
             console.error('[useSettings] Failed to save settings', error);
             toast.error('Failed to save settings.');
+            // A missing snapshot replaced the values this save started from.
+            // Keep the reader's defaults or the newer document it has loaded.
+            if (missingSnapshotCount.current !== missingSnapshotsAtSave) return false;
+
             // Revert ONLY the keys this call changed. Restoring the whole object
             // captured before the await would also undo anything the settings
             // listener applied, or a concurrent update to a different field,
