@@ -123,6 +123,7 @@ interface FinanceContextType extends FinanceState {
     addExpense: (expense: { amount: number; principalAmount?: number; transactionId?: string; category: string; date: string; description: string; isRecurring?: boolean; linkedDebtId?: string; linkedPlanId?: string; linkedInstallmentId?: string; linkedSubscriptionId?: string; linkedSubscriptionDate?: string; sourceAccountId?: string; sourceDebtId?: string }) => Promise<WriteResult>;
     /** Logs the expense first; the fund balance only moves if that write landed. */
     onboardingCompleted: boolean;
+    onboardingConfirmed: boolean;
     completeOnboarding: () => Promise<void>;
     refreshBudgetSpend: () => Promise<void>;
     projectedSafeToSpend: number;
@@ -201,6 +202,7 @@ const FinanceSession: React.FC<{ children: ReactNode }> = ({ children }) => {
     const allocatingLoans = useRef(new Set<string>());
     const [monthlyClosures, setMonthlyClosures] = useState<MonthlyClosure[]>([]);
     const [onboardingCompleted, setOnboardingCompleted] = useState<boolean>(false);
+    const [onboardingConfirmed, setOnboardingConfirmed] = useState(false);
     const [bnplPlanRecords, setBNPLPlanRecords] = useState<BNPLPlan[]>([]);
     // Preserve the active-only contract for schedule and forecast consumers.
     const allBNPLPlans = React.useMemo(() => bnplPlanRecords.filter(plan => plan.status === 'active'), [bnplPlanRecords]);
@@ -286,21 +288,22 @@ const FinanceSession: React.FC<{ children: ReactNode }> = ({ children }) => {
         // Settings (Doc)
         const unsubSettings = onSnapshot(doc(db, 'users', userId, 'settings', 'preferences'), { includeMetadataChanges: true }, (docSnap) => {
             if (!active) return;
-            if (docSnap.exists()) {
-                const data = docSnap.data();
+            const data = docSnap.exists() ? docSnap.data() : undefined;
+            if (data) {
                 setBudgetIncomeByMonth(data.budgetIncomeByMonth || {});
                 setBudgetStrategy(data.budgetStrategy || '');
                 setBudgetActive(data.budgetActive || false);
                 setDebtStrategy(data.debtStrategy || 'avalanche');
-
-                // Onboarding status (dev bypass removed — use VITE_SKIP_ONBOARDING)
-                setOnboardingCompleted(data.onboardingCompleted === true);
             } else {
                 setBudgetIncomeByMonth({});
                 setBudgetStrategy('');
                 setBudgetActive(false);
                 setDebtStrategy('avalanche');
-                setOnboardingCompleted(false);
+            }
+            // Setup routing uses server-confirmed values, including a later reset.
+            if (!docSnap.metadata.fromCache && !docSnap.metadata.hasPendingWrites) {
+                setOnboardingCompleted(data?.onboardingCompleted === true);
+                setOnboardingConfirmed(true);
             }
             markLoaded('settings', docSnap.metadata.fromCache);
         }, (error) => syncFailed('settings', error));
@@ -2065,6 +2068,7 @@ const FinanceSession: React.FC<{ children: ReactNode }> = ({ children }) => {
             setBudgetStrategy: handleSetBudgetStrategy,
             setBudgetActive: handleSetBudgetActive,
             onboardingCompleted,
+            onboardingConfirmed,
             completeOnboarding,
             // BNPL Exports
             addBNPLPlan,
