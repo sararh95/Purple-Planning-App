@@ -423,7 +423,10 @@ test.describe('Forgot Password?', () => {
     }) => {
         await openSignedOutScreen(page);
         // The Auth emulator treats an unregistered malformed address as unknown; answer as production does.
-        await page.route(RESET_ROUTE_PATTERN, route => fulfillFirebaseError(page, route, 'INVALID_EMAIL'));
+        await page.route(RESET_ROUTE_PATTERN, async (route) => {
+            if (!isLocalAuthResetPost(route.request(), 'not-an-email')) { await route.continue(); return; }
+            await fulfillFirebaseError(page, route, 'INVALID_EMAIL');
+        });
 
         await page.getByPlaceholder('name@example.com').fill('not-an-email');
         await page.getByRole('button', { name: 'Forgot Password?' }).click();
