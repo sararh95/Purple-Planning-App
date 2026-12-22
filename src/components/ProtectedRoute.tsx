@@ -1,4 +1,4 @@
-import { Navigate, Outlet, useLocation } from 'react-router-dom';
+import { Navigate, Outlet, useLocation, useMatch } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useFinance } from '../context/FinanceContext';
 import { SkeletonPage } from './ui/Skeleton';
@@ -28,16 +28,21 @@ const AppLoading = () => (
     </div>
 );
 
+const FinanceRecovery = ({ message, role }: { message: string; role: 'alert' | 'status' }) => (
+    <div role={role} className="p-6">
+        <p>{message}</p>
+        <button type="button" onClick={() => window.location.reload()}>Refresh</button>
+    </div>
+);
+
 export const ProtectedRoute = () => {
     const { user, loading } = useAuth();
-    const { onboardingCompleted, loading: financeLoading, syncError } = useFinance();
+    const { onboardingCompleted, onboardingConfirmed, loading: financeLoading, syncError } = useFinance();
     const location = useLocation();
+    const onSetupRoute = useMatch('/onboarding');
 
     if (!loading && user && syncError) {
-        return <div role="alert" className="p-6">
-            <p>{syncError}</p>
-            <button type="button" onClick={() => window.location.reload()}>Refresh</button>
-        </div>;
+        return <FinanceRecovery message={syncError} role="alert" />;
     }
     if (loading || financeLoading) return <AppLoading />;
 
@@ -45,14 +50,18 @@ export const ProtectedRoute = () => {
         return <Navigate to="/" replace state={{ from: location }} />;
     }
 
+    if (!SKIP_ONBOARDING && !onboardingConfirmed) {
+        return <FinanceRecovery message="Waiting for a connection to check your setup." role="status" />;
+    }
+
     const needsOnboarding = !onboardingCompleted && !SKIP_ONBOARDING;
 
-    if (needsOnboarding && location.pathname !== '/onboarding') {
+    if (needsOnboarding && !onSetupRoute) {
         return <Navigate to="/onboarding" replace />;
     }
 
     // Don't let already-onboarded users re-enter the wizard by URL.
-    if (!needsOnboarding && location.pathname === '/onboarding') {
+    if (!needsOnboarding && onSetupRoute) {
         return <Navigate to="/dashboard" replace />;
     }
 

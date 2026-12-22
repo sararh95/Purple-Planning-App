@@ -56,6 +56,8 @@ async function openRoute(page: Page, route: Route) {
 }
 
 async function setLightTheme(page: Page, data: Awaited<ReturnType<typeof financeEmulator>>) {
+    // Sign-in now opens Dashboard before saved data loads (BL-080): wait for the sidebar's theme button first.
+    await expect(page.getByRole('button', { name: /^(Light|Dark) Mode$/ })).toBeVisible();
     const switchToLight = page.getByRole('button', { name: 'Light Mode', exact: true });
     if (await switchToLight.isVisible()) await switchToLight.click();
     await expect(page.getByRole('button', { name: 'Dark Mode', exact: true })).toBeVisible();
