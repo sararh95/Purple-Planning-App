@@ -1,13 +1,11 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
-import { useFinance } from '../context/FinanceContext';
 import { Wallet, ArrowRight, ShieldCheck, Star, Sparkles, Eye, EyeOff, Lock } from 'lucide-react';
 import toast from 'react-hot-toast';
 
 const LoginScreen: React.FC = () => {
     const { user, signInWithGoogle, signInWithEmail, signUpWithEmail, resetPassword, loading } = useAuth();
-    const { onboardingCompleted, loading: financeLoading } = useFinance();
     const navigate = useNavigate();
 
     // UI State
@@ -20,12 +18,11 @@ const LoginScreen: React.FC = () => {
     const [password, setPassword] = useState('');
 
     useEffect(() => {
-        // Don't navigate until both auth and finance data are loaded.
-        // ProtectedRoute owns the onboarding decision from here.
-        if (!loading && !financeLoading && user) {
+        // ProtectedRoute handles finance loading, errors and onboarding.
+        if (!loading && user) {
             void navigate('/dashboard');
         }
-    }, [user, loading, financeLoading, onboardingCompleted, navigate]);
+    }, [user, loading, navigate]);
 
     const handleEmailPasswordSubmit = async (e: React.FormEvent) => {
         e.preventDefault();

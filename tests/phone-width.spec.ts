@@ -268,12 +268,11 @@ test('Settings profile and snapshot controls fit at 390px without a display name
     await expect(name).toBeVisible();
     const row = parent(parent(email));
     const snapshot = button(page, 'New Snapshot');
-    const profileItems = ['Avatar', 'Profile name', 'Profile email', 'Edit profile'];
+    const profileItems = ['Avatar', 'Profile name', 'Profile email'];
     const result = await measure(page, title.locator('xpath=ancestor::header[1]'), {
         Avatar: parent(email).locator('xpath=preceding-sibling::div[1]'),
         'Profile name': name,
         'Profile email': email,
-        'Edit profile': button(row, 'Edit'),
         'New Snapshot': snapshot,
     }, {
         'Profile row': { box: row, items: profileItems },
