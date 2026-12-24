@@ -23,21 +23,29 @@ const isNode = (value: unknown): value is Node => typeof (value as Node | null)?
 const names = new Set<string>();
 const fromValue = new Set<string>();
 
-/** Every result an icon element's child can have. The conditions themselves are not icons. */
-function drawn(node: Node, source: string): void {
-    if (node.type === 'JSXText') {
-        const text = source.slice(node.start, node.end).trim();
-        if (text) names.add(text);
-    } else if (node.type === 'JSXExpressionContainer') drawn(node.expression as Node, source);
-    else if (node.type === 'Literal') names.add(String(node.value));
-    else if (node.type === 'ConditionalExpression') [node.consequent, node.alternate].forEach(part => drawn(part as Node, source));
-    else if (node.type === 'LogicalExpression') [node.left, node.right].forEach(part => drawn(part as Node, source));
-    else if (node.type !== 'JSXEmptyExpression') fromValue.add(source.slice(node.start, node.end));
+/** Every result a value can have: both sides of a choice. The conditions themselves are not icons. */
+function results(node: Node): Node[] {
+    if (node.type === 'JSXExpressionContainer') return results(node.expression as Node);
+    if (node.type === 'ConditionalExpression') return [node.consequent, node.alternate].flatMap(part => results(part as Node));
+    if (node.type === 'LogicalExpression') return [node.left, node.right].flatMap(part => results(part as Node));
+    return [node];
 }
 
-function literal(node: unknown): void {
-    // Pop-up messages also have an `icon`, but theirs is an emoji.
-    if (isNode(node) && node.type === 'Literal' && /^[a-z][a-z0-9_]*$/.test(String(node.value))) names.add(String(node.value));
+/** What an icon element shows. */
+function drawn(child: Node, source: string): void {
+    for (const node of results(child)) {
+        const text = source.slice(node.start, node.end);
+        if (node.type === 'Literal') names.add(String(node.value));
+        else if (node.type === 'JSXText') { if (text.trim()) names.add(text.trim()); }
+        else if (node.type !== 'JSXEmptyExpression') fromValue.add(text);
+    }
+}
+
+/** What an `icon` value is given. Pop-up messages also have an `icon`, but theirs is an emoji. */
+function given(value: unknown): void {
+    for (const node of isNode(value) ? results(value) : []) {
+        if (node.type === 'Literal' && /^[a-z][a-z0-9_]*$/.test(String(node.value))) names.add(String(node.value));
+    }
 }
 
 function visit(node: Node, source: string): void {
@@ -48,12 +56,12 @@ function visit(node: Node, source: string): void {
         // Not `[&_.material-symbols-outlined]:…`, which styles the icons inside an element.
         if (className && /[\s"'`]material-symbols-/.test(source.slice(className.start, className.end))) (node.children as Node[]).forEach(child => drawn(child, source));
     }
-    // icon: 'x', icon="x", icon = 'x', const ICON_OPTIONS = ['x', ...]
-    if (node.type === 'Property' && named('key')) literal(node.value);
-    if (node.type === 'JSXAttribute' && named('name')) literal(node.value);
-    if (node.type === 'VariableDeclarator' && named('id')) literal(node.init);
-    if (['AssignmentExpression', 'AssignmentPattern'].includes(node.type) && named('left')) literal(node.right);
-    if (node.type === 'VariableDeclarator' && named('id', 'ICON_OPTIONS')) ((node.init as Node).elements as Node[]).forEach(literal);
+    // icon: 'x', icon: a ? 'x' : 'y', icon="x", icon = 'x', const ICON_OPTIONS = ['x', ...]
+    if (node.type === 'Property' && named('key')) given(node.value);
+    if (node.type === 'JSXAttribute' && named('name')) given(node.value);
+    if (node.type === 'VariableDeclarator' && named('id')) given(node.init);
+    if (['AssignmentExpression', 'AssignmentPattern'].includes(node.type) && named('left')) given(node.right);
+    if (node.type === 'VariableDeclarator' && named('id', 'ICON_OPTIONS')) ((node.init as Node).elements as Node[]).forEach(given);
     Object.values(node).flat().filter(isNode).forEach(child => visit(child, source));
 }
 
