@@ -617,7 +617,9 @@ test('repair cards retain inspection and cannot invoke Apply', async ({ page }) 
     await expect(page.getByText('Loan sample')).toBeVisible();
     await expect(page.getByText('Mirror sample')).toBeVisible();
     await expect(page.getByRole('button', { name: 'Loan repair paused' })).toBeDisabled();
-    await expect(page.getByRole('button', { name: 'Mirror repair paused' })).toBeDisabled();
+    const mirrorCard = page.getByRole('heading', { name: 'Some cards are saved twice', exact: true }).locator('..');
+    await expect(mirrorCard.getByText('You do not need to do anything.')).toBeVisible();
+    await expect(mirrorCard.getByRole('button')).toHaveCount(0);
     expect(await page.evaluate(() => (window as any).maintenanceCalls.some((call: any) => call.request.apply !== false))).toBe(false);
 });
 

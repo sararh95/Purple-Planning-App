@@ -641,6 +641,29 @@ test('G3 a protected URL with an active session still shows the read-failure ale
     expect(await savedData(fresh, request, fixture.uid)).toEqual(before);
 });
 
+test('R7 Sign out leaves the read-failure screen and keeps the saved records', async ({ page, context, request }) => {
+    await page.goto('/');
+    const { fixture, before } = await verifiedFixture(page, request, 'failure-sign-out');
+    await signIn(page, fixture);
+    await showAccount(page, fixture.account);
+    const fresh = await context.newPage();
+    await observePage(fresh, fixture.uid);
+    await fresh.goto(new URL('/#/dashboard', page.url()).href);
+    const alert = fresh.getByRole('alert').filter({ hasText: errorBody });
+    await expect(alert).toBeVisible();
+    expect(await savedData(fresh, request, fixture.uid)).toEqual(before);
+
+    await fresh.getByRole('button', { name: 'Sign out', exact: true }).click();
+    await expect(login(fresh)).toBeVisible();
+    await expect(alert).toHaveCount(0);
+    expect(await pageAuth(fresh)).toBeNull();
+
+    await fresh.evaluate(() => { window.setupTest.terminalUid = undefined; });
+    await signIn(fresh, fixture);
+    await showAccount(fresh, fixture.account);
+    expect(await savedData(fresh, request, fixture.uid)).toEqual(before);
+});
+
 test('G4 protected visits require sign-in and a wrong password stays on the form', async ({ page, request }) => {
     await page.goto('/#/dashboard');
     await expect(page).toHaveURL(/#\/$/);

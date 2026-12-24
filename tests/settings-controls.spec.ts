@@ -165,6 +165,16 @@ test('G2 a deliberate sidebar theme save persists and reapplies after reload', a
     await readySettings(page, email, 'dark');
 });
 
+test('R5 Clear All Data points at the Delete button where it is', async ({ page, request }) => {
+    const { email } = await signedInFixture(page, request);
+    await page.goto('/#/settings');
+    await readySettings(page, email);
+    const hint = page.getByText('use “Delete my account” above');
+    await expect(hint).toBeVisible();
+    const remove = await page.getByRole('button', { name: 'Delete my account', exact: true }).boundingBox();
+    expect(remove!.y).toBeLessThan((await hint.boundingBox())!.y);
+});
+
 async function clearWithPrompts(page: Page, answers: readonly boolean[]) {
     const prompts: { type: string; message: string }[] = [];
     const onDialog = async (dialog: Dialog) => {

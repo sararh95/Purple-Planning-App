@@ -1529,12 +1529,6 @@ const BudgetScreen: React.FC = () => {
                         <span className="material-symbols-outlined text-[16px]">link</span>
                         <span className="hidden sm:inline">Import Subs</span>
                     </button>
-
-                    <div className="size-8 rounded-full bg-gradient-to-tr from-primary to-purple-400 p-0.5">
-                        <div className="size-full rounded-full bg-[var(--color-background-light)] dark:bg-[var(--color-background-dark)] flex items-center justify-center text-xs font-bold">
-                            TE
-                        </div>
-                    </div>
                 </div>
             </header>
 

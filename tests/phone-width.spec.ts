@@ -308,10 +308,9 @@ test('Budget month picker clears the brand and actions at 390px in both views', 
         ...controls,
         Brand: brand,
         'Import Subs': importSubs,
-        Avatar: parent(actions.getByText('TE', { exact: true })),
     }, {
         'Month picker': { box: picker, items: Object.keys(controls), excludes: ['Brand', 'Budget actions'] },
-        'Budget actions': { box: actions, items: ['Import Subs', 'Avatar'] },
+        'Budget actions': { box: actions, items: ['Import Subs'] },
     }, ['Previous month', 'Next month', 'Import Subs']);
     const checkArrows = async () => {
         const original = await monthLabel.innerText();
@@ -321,6 +320,8 @@ test('Budget month picker clears the brand and actions at 390px in both views', 
         await expect(monthLabel).toHaveText(original);
     };
     await expect(heading(page, /Choose Your\s*Budgeting Strategy/)).toBeVisible();
+    // The header used to show the fixed initials "TE" to every user.
+    await expect(header.getByText('TE', { exact: true })).toHaveCount(0);
     const wizard = await measureBudget();
     await pictures(page, testInfo, 'budget-wizard', header);
     if (wizard.violations.length === 0) await checkArrows();
