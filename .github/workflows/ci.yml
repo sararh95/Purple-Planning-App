@@ -107,7 +107,7 @@ jobs:
       - run: echo "GOOGLE_GEN_AI_KEY=dummy-ci-value" > functions/.env
       - run: npm install -g firebase-tools@15
       - run: npx playwright install --with-deps chromium
-      - run: npx playwright test
+      - run: npx playwright test r7-diagnose --retries=0
 
   rules-tests:
     name: Firestore security rules

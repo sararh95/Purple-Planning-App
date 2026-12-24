@@ -1,7 +1,7 @@
 import { defineConfig, devices } from '@playwright/test';
 
 const ignoredSpecs = ['**/legacy/**', '**/prod/**'];
-const signinDataSpec = '**/signin-data-failure.spec.ts';
+const signinDataSpec = '**/{signin-data-failure,r7-diagnose}.spec.ts';
 const onboardingPort = 3001;
 const onboardingURL = `http://localhost:${onboardingPort}`;
 const emulatorEnv = {
