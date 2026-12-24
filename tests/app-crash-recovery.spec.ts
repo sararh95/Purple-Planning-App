@@ -191,6 +191,28 @@ for (const hash of ['#/dashboard', '#/dashboard/', '#/Dashboard']) {
     });
 }
 
+test('R4 a page file that failed to download opens after Refresh', async ({ page }) => {
+    await signUp(page, 'crash-stale-page');
+    await expect(manageAccounts(page)).toBeVisible();
+    const uid = await liveUid(page);
+    const matcher = moduleRequest(incomeModule);
+    const intercepted: string[] = [];
+    await page.route(matcher, async route => {
+        intercepted.push(new URL(route.request().url()).pathname);
+        await route.abort('failed');
+    });
+    await menuItem(page, 'Income').click();
+    await expectFault(page, intercepted, incomeModule);
+    await page.unroute(matcher);
+    await markDocument(page);
+
+    await page.getByRole('button', { name: 'Refresh', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'Income Management', exact: true })).toBeVisible();
+    await expectHash(page, '#/income');
+    expect(await page.evaluate(() => window.crashRecoveryMarker)).toBeUndefined();
+    expect(await liveUid(page)).toBe(uid);
+});
+
 test('R3 Income page failure shows plain copy and hides error details', async ({ page }) => {
     await signUp(page, 'crash-income-copy');
     const { intercepted } = await interceptIncome(page);
