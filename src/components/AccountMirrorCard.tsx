@@ -66,13 +66,17 @@ const AccountMirrorCard: React.FC = () => {
     return (
         <div className="p-6 rounded-2xl bg-[var(--color-background-surface)] border border-amber-500/40">
             <h3 className="text-lg font-bold text-[var(--color-text-main)] mb-1 flex items-center gap-2">
-                <Layers size={18} className="text-amber-500" /> Some cards are saved twice
+                <Layers size={18} className="text-amber-500" /> {report.pairs.length > 0 ? 'Some cards are saved twice' : 'Old card links'}
             </h3>
-            <p className="text-sm text-[var(--color-text-muted)] mb-4">
-                Each of these is stored as both an account and a debt.
-                <strong className="text-[var(--color-text-main)]"> You do not need to do
-                anything</strong>: the app uses the balance shown here and counts each card once.
-            </p>
+            {report.pairs.length > 0 && (
+                <p className="text-sm text-[var(--color-text-muted)] mb-4">
+                    Each of these is stored as both an account and a debt. The app uses the
+                    balance shown here and counts each card once.
+                    {!report.hasDrift && (
+                        <strong className="text-[var(--color-text-main)]"> You do not need to do anything.</strong>
+                    )}
+                </p>
+            )}
 
             {report.pairs.length > 0 && (
                 <div className="rounded-xl border border-[var(--color-surface-border)] divide-y divide-[var(--color-surface-border)] mb-4">

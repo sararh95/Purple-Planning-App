@@ -72,7 +72,7 @@ const Layout: React.FC = () => {
                         <>
                             {/* A page file that failed to load stays failed until the app
                                 reloads, for example in a tab left open across a release. */}
-                            <p className="mt-2 text-sm text-[var(--color-text-muted)]">Refresh to get the latest version of the app.</p>
+                            <p className="mt-2 text-sm text-[var(--color-text-muted)]">Refresh to load the app again.</p>
                             <div className="mt-6 flex flex-wrap gap-3">
                                 <button
                                     type="button"

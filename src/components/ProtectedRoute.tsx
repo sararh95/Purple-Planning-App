@@ -31,7 +31,7 @@ const AppLoading = () => (
 const FinanceRecovery = ({ message, role }: { message: string; role: 'alert' | 'status' }) => {
     const { logout } = useAuth();
     return (
-        <div className="min-h-screen p-6 flex items-center justify-center bg-[var(--color-background-light)] text-[var(--color-text-main)]">
+        <div className="min-h-screen p-6 flex items-center justify-center bg-[var(--color-background-light)] dark:bg-[var(--color-background-dark)] text-[var(--color-text-main)]">
             <div role={role} className="w-full max-w-md rounded-2xl border border-[var(--color-surface-border)] bg-[var(--color-background-surface)] p-6 text-center">
                 <p>{message}</p>
                 <div className="mt-6 flex flex-wrap justify-center gap-3">
