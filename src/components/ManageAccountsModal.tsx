@@ -82,9 +82,12 @@ const AccountsEditor: React.FC<AccountsEditorProps> = ({ onClose, initialView = 
 
     // Merge Accounts & Debts for Display (Source of Truth Logic)
     const allAccounts = useMemo(() => {
-        // 1. Assets from Accounts (exclude liabilities that should be in Debts)
+        // 1. Accounts, except a liability that its linked debt already shows below.
         // BL-O54: shared rule — see src/utils/netWorth.ts
-        const assetAccounts = accounts.filter(a => !isLiabilityAccount(a));
+        // BL-087: a liability with no debt still counts as money owed, so it must
+        // be listed here. No other screen can edit or delete it.
+        const linkedAccountIds = new Set(debts.map(d => d.linkedAccountId));
+        const shownAccounts = accounts.filter(a => !isLiabilityAccount(a) || !linkedAccountIds.has(a.id));
 
         // 2. Liabilities from Debts
         const liabilityAccounts = debts.map(d => {
@@ -119,7 +122,7 @@ const AccountsEditor: React.FC<AccountsEditorProps> = ({ onClose, initialView = 
             } as any;
         });
 
-        return [...assetAccounts, ...liabilityAccounts];
+        return [...shownAccounts, ...liabilityAccounts];
     }, [accounts, debts]);
 
     // Group Accounts
