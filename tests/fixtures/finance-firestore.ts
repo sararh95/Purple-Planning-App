@@ -96,9 +96,11 @@ export const runTransaction = (_db: any, callback: any) => {
             o.next(value);
         }
     },
-    fail(uid: string, name: string) {
+    // As in the SDK, an error ends the listener.
+    fail(uid: string, name: string, code?: string) {
         for (const o of observers.filter(o => o.active && o.target.path === `users/${uid}/${name}`)) {
-            o.error?.(new Error('Synthetic permission failure'));
+            o.active = false;
+            o.error?.(Object.assign(new Error('Synthetic read failure'), code ? { code } : {}));
         }
     }
 };
