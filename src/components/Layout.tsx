@@ -69,12 +69,26 @@ const Layout: React.FC = () => {
                 <ErrorBoundary
                     key={location.pathname}
                     pageRecovery={
-                        <Link
-                            to={isDashboard ? '/income' : '/dashboard'}
-                            className="mt-6 inline-flex rounded-lg bg-purple-600 px-6 py-3 font-semibold text-white hover:bg-purple-700"
-                        >
-                            {isDashboard ? 'Go to Income' : 'Go to Dashboard'}
-                        </Link>
+                        <>
+                            {/* A page file that failed to load stays failed until the app
+                                reloads, for example in a tab left open across a release. */}
+                            <p className="mt-2 text-sm text-[var(--color-text-muted)]">Refresh to get the latest version of the app.</p>
+                            <div className="mt-6 flex flex-wrap gap-3">
+                                <button
+                                    type="button"
+                                    onClick={() => window.location.reload()}
+                                    className="rounded-lg bg-purple-600 px-6 py-3 font-semibold text-white hover:bg-purple-700"
+                                >
+                                    Refresh
+                                </button>
+                                <Link
+                                    to={isDashboard ? '/income' : '/dashboard'}
+                                    className="inline-flex rounded-lg border border-[var(--color-surface-border)] px-6 py-3 font-semibold"
+                                >
+                                    {isDashboard ? 'Go to Income' : 'Go to Dashboard'}
+                                </Link>
+                            </div>
+                        </>
                     }
                 >
                     <Suspense fallback={<SkeletonPage />}>

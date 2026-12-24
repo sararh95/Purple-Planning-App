@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Layers, Wrench } from 'lucide-react';
+import { Layers } from 'lucide-react';
 import { formatCurrency } from '../utils';
 
 interface MirrorPair {
@@ -23,17 +23,13 @@ interface MirrorReport {
 }
 
 /**
- * `DEBT_SPEC` Part 6 stage 4 — the one-time tidy-up that leaves each card saved
- * once instead of twice.
+ * `DEBT_SPEC` Part 6 stage 4 — a report of cards saved as both an account and a
+ * debt. Report only: applying the merge is paused on the server, so this offers
+ * no control and only ever asks for the dry run.
  *
- * Self-retiring, exactly like `LoanRepairCard`: it renders nothing when there is
- * nothing to merge, which is the permanent case for everyone once it has run and
- * the normal case for anyone who never created a card as an account.
- *
- * It reports before it writes, and this one deletes documents, so the report
- * matters more than usual. Where the two saved copies disagree the card says so
- * in plain terms and names the number that will survive — the debt's — rather
- * than resolving the difference quietly and letting it be discovered later.
+ * It renders nothing when no card is saved twice. Where the two saved copies
+ * disagree it names the number the app uses — the debt's — so the difference is
+ * seen rather than discovered later.
  */
 const AccountMirrorCard: React.FC = () => {
     const [report, setReport] = useState<MirrorReport | null>(null);
@@ -73,10 +69,9 @@ const AccountMirrorCard: React.FC = () => {
                 <Layers size={18} className="text-amber-500" /> Some cards are saved twice
             </h3>
             <p className="text-sm text-[var(--color-text-muted)] mb-4">
-                Each of these is stored as both an account and a debt — two copies of one card,
-                which have to be kept matching by hand. Merging them keeps one copy.
-                <strong className="text-[var(--color-text-main)]"> Nothing disappears from your
-                Accounts screen</strong>: it already builds the card rows from your debts.
+                Each of these is stored as both an account and a debt.
+                <strong className="text-[var(--color-text-main)]"> You do not need to do
+                anything</strong>: the app uses the balance shown here and counts each card once.
             </p>
 
             {report.pairs.length > 0 && (
@@ -89,8 +84,8 @@ const AccountMirrorCard: React.FC = () => {
                                     <div className="font-bold text-sm text-[var(--color-text-main)] truncate">{p.name}</div>
                                     <div className="text-[11px] text-[var(--color-text-muted)]">
                                         {p.transactionIds.length > 0
-                                            ? `${p.transactionIds.length} purchase${p.transactionIds.length === 1 ? '' : 's'} moved to the kept copy`
-                                            : 'No purchases to move'}
+                                            ? `${p.transactionIds.length} purchase${p.transactionIds.length === 1 ? '' : 's'} saved on the other copy`
+                                            : 'No purchases on the other copy'}
                                     </div>
                                 </div>
                                 <div className="text-right shrink-0">
@@ -101,7 +96,7 @@ const AccountMirrorCard: React.FC = () => {
                                         stated rather than resolved quietly. */}
                                     {drifted ? (
                                         <div className="text-[11px] text-amber-600 dark:text-amber-400 font-bold">
-                                            other copy said {formatCurrency(p.accountBalance)}
+                                            other copy says {formatCurrency(p.accountBalance)}
                                         </div>
                                     ) : (
                                         <div className="text-[11px] text-[var(--color-text-muted)]">both copies agree</div>
@@ -115,29 +110,18 @@ const AccountMirrorCard: React.FC = () => {
 
             {report.hasDrift && (
                 <p className="text-xs text-amber-700 dark:text-amber-400 mb-4">
-                    Where the two copies disagree, the balance shown above is the one that is kept —
-                    it is the number your Debt Manager and payoff calculator already use.
+                    Where the two copies disagree, check the balance with your card company. If the
+                    number shown here is wrong, correct it in Debt Manager.
                 </p>
             )}
 
             {report.orphanedDebtIds.length > 0 && (
-                <p className="text-xs text-[var(--color-text-muted)] mb-4">
+                <p className="text-xs text-[var(--color-text-muted)]">
                     {report.orphanedDebtIds.length} card{report.orphanedDebtIds.length === 1 ? '' : 's'} still
                     point{report.orphanedDebtIds.length === 1 ? 's' : ''} at a second copy that is already gone.
-                    That link gets cleared too — no balance changes.
+                    No balance is affected.
                 </p>
             )}
-
-            <p className="text-sm text-[var(--color-text-muted)] mb-4">
-                Applying repairs is paused. Your accounts and links are kept unchanged.
-            </p>
-            <button
-                disabled
-                className="w-full py-3 px-4 rounded-xl bg-amber-500 hover:bg-amber-600 disabled:opacity-60 text-white font-bold text-sm transition-colors flex items-center justify-center gap-2"
-            >
-                <Wrench size={16} />
-                Mirror repair paused
-            </button>
         </div>
     );
 };

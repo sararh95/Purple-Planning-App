@@ -80,7 +80,7 @@ const SettingsScreen: React.FC = () => {
                         </div>
                         <p className="text-xs text-[var(--color-text-muted)] mb-4">
                             This deletes everything you have saved and returns you to onboarding.
-                            Your sign-in stays — use “Delete my account” below to remove that too.
+                            Your sign-in stays — use “Delete my account” above to remove that too.
                         </p>
                         <button
                             onClick={async () => {

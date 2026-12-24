@@ -28,12 +28,20 @@ const AppLoading = () => (
     </div>
 );
 
-const FinanceRecovery = ({ message, role }: { message: string; role: 'alert' | 'status' }) => (
-    <div role={role} className="p-6">
-        <p>{message}</p>
-        <button type="button" onClick={() => window.location.reload()}>Refresh</button>
-    </div>
-);
+const FinanceRecovery = ({ message, role }: { message: string; role: 'alert' | 'status' }) => {
+    const { logout } = useAuth();
+    return (
+        <div className="min-h-screen p-6 flex items-center justify-center bg-[var(--color-background-light)] text-[var(--color-text-main)]">
+            <div role={role} className="w-full max-w-md rounded-2xl border border-[var(--color-surface-border)] bg-[var(--color-background-surface)] p-6 text-center">
+                <p>{message}</p>
+                <div className="mt-6 flex flex-wrap justify-center gap-3">
+                    <button type="button" onClick={() => window.location.reload()} className="rounded-lg bg-purple-600 px-6 py-3 font-semibold text-white hover:bg-purple-700">Refresh</button>
+                    <button type="button" onClick={() => { void logout(); }} className="rounded-lg border border-[var(--color-surface-border)] px-6 py-3 font-semibold">Sign out</button>
+                </div>
+            </div>
+        </div>
+    );
+};
 
 export const ProtectedRoute = () => {
     const { user, loading } = useAuth();
