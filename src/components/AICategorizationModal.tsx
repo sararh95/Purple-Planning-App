@@ -169,7 +169,7 @@ const AICategorizationModal: React.FC<AICategorizationModalProps> = ({ isOpen, t
                                                 <div className="flex items-center gap-2 text-xs">
                                                     <span className="text-[var(--color-text-muted)]">→</span>
                                                     <span className={`font-bold flex items-center gap-1.5 px-2 py-0.5 rounded-md ${suggestion.visuals?.color || 'text-purple-500 bg-purple-500/10'}`}>
-                                                        <span className="material-symbols-outlined text-[14px]">{suggestion.visuals?.icon || 'sparkles'}</span>
+                                                        <span className="material-symbols-outlined text-[14px]">{suggestion.visuals?.icon || 'auto_awesome'}</span>
                                                         {suggestion.suggestedCategory}
                                                     </span>
                                                 </div>
