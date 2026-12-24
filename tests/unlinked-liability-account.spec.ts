@@ -61,7 +61,7 @@ test('R2 it offers no Edit, since the account form cannot hold money owed', asyn
     await seed(page, request, 'unlinked-no-edit');
     const dialog = await manage(page);
     const row = orphanRow(dialog);
-    await expect(row.getByText('Not in Debt Manager. If you still owe this, add it there. Then delete this row.')).toBeVisible();
+    await expect(row.getByText('An old entry that Debt Manager does not use. Check what you owe there, then delete this row.')).toBeVisible();
     await expect(row.getByRole('button')).toHaveCount(1);
     await expect(row.getByTitle('Delete Account')).toBeVisible();
 });

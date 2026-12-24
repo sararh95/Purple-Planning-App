@@ -344,7 +344,7 @@ const AccountsEditor: React.FC<AccountsEditorProps> = ({ onClose, initialView = 
                                                             {acc.type === 'bnpl' && <span className="text-[9px] bg-pink-500/10 text-pink-500 px-1 rounded">PAY LATER</span>}
                                                         </div>
                                                         {!acc.id.startsWith('debt-') && isLiabilityAccount(acc) && (
-                                                            <p className="text-[10px] text-[var(--color-text-muted)]">Not in Debt Manager. If you still owe this, add it there. Then delete this row.</p>
+                                                            <p className="text-[10px] text-[var(--color-text-muted)]">An old entry that Debt Manager does not use. Check what you owe there, then delete this row.</p>
                                                         )}
                                                     </div>
                                                 </div>
