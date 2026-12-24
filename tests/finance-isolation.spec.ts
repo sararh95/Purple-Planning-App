@@ -560,6 +560,49 @@ test('read failure does not unlock migrations with incomplete state', async ({ p
     expect(await page.evaluate(() => (window as any).firestoreHarness.writes)).toEqual([]);
 });
 
+const refuse = (page: Page, name: string) => page.evaluate(name =>
+    (window as any).firestoreHarness.fail('alice', name, 'permission-denied'), name);
+const openReads = (page: Page): Promise<string[]> => page.evaluate(() =>
+    (window as any).firestoreHarness.subscriptions().map((target: any) => target.path).sort());
+
+test('refused reads open again and then show the finances', async ({ page }) => {
+    await openHarness(page);
+    await switchUser(page, 'alice');
+    const reads = await openReads(page);
+    await deliver(page, 'alice', 'accounts', [{ id: 'checking', name: 'Checking', type: 'checking', balance: 437 }]);
+    await refuse(page, 'goals');
+    await refuse(page, 'budgets');
+    expect(await state(page)).toMatchObject({ loading: true, syncError: null });
+    expect(await openReads(page)).not.toContain('users/alice/goals');
+
+    // Every read opens again, once each.
+    await expect.poll(() => openReads(page)).toEqual(reads);
+    await load(page, 'alice', { accounts: [{ id: 'checking', name: 'Checking', type: 'checking', balance: 437 }] });
+    await expect.poll(async () => (await state(page)).loading).toBe(false);
+    expect((await state(page)).syncError).toBeNull();
+    expect((await state(page)).accounts).toMatchObject([{ id: 'checking', balance: 437 }]);
+    expect(await page.evaluate(() => (window as any).firestoreHarness.writes)).toEqual([]);
+});
+
+test('reads that stay refused show the error after three more tries', async ({ page }) => {
+    await openHarness(page);
+    await switchUser(page, 'alice');
+    for (let retry = 1; retry <= 3; retry++) {
+        await load(page, 'alice', {}, ['goals']);
+        await refuse(page, 'goals');
+        expect(await state(page)).toMatchObject({ loading: true, syncError: null });
+        await expect.poll(() => openReads(page)).toContain('users/alice/goals');
+    }
+    await load(page, 'alice', {}, ['goals']);
+    await refuse(page, 'goals');
+    await expect.poll(async () => (await state(page)).syncError).toBeTruthy();
+    expect((await state(page)).loading).toBe(true);
+    // Longer than the longest wait: nothing opens the reads again.
+    await page.waitForTimeout(4000);
+    expect(await openReads(page)).not.toContain('users/alice/goals');
+    expect(await page.evaluate(() => (window as any).firestoreHarness.writes)).toEqual([]);
+});
+
 for (const sample of [
     { type: 'checking', balance: -100, display: '-$100' }, { type: 'checking', balance: -100.25, display: '-$100.25' },
     { type: 'savings', balance: -20.75, display: '-$20.75' }, { type: 'savings', balance: 125.50, display: '$125.5' },

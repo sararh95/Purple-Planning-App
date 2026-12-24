@@ -169,7 +169,10 @@ async function observePage(page: Page, terminalUid?: string) {
                         });
                     }
                     deliver(snapshot);
-                }, error);
+                }, err => {
+                    if (active) record({ kind: 'error', id, path });
+                    error(err);
+                });
                 return () => {
                     cancel();
                     unsubscribe();
@@ -662,6 +665,49 @@ test('R7 Sign out leaves the read-failure screen and keeps the saved records', a
     await signIn(fresh, fixture);
     await showAccount(fresh, fixture.account);
     expect(await savedData(fresh, request, fixture.uid)).toEqual(before);
+});
+
+test('R8 signing in again beside another open tab opens Dashboard', async ({ page, context, request }) => {
+    // The first tab reads for both tabs. It learns of a sign-in made in the second
+    // tab from a check every 800 ms. Hold that check until the reads are refused.
+    await page.addInitScript(() => {
+        const setRealInterval = window.setInterval.bind(window);
+        const signInCheck = { held: false, started: 0 };
+        Object.assign(window, {
+            signInCheck,
+            setInterval: (handler: () => void, delay?: number) => {
+                if (delay !== 800) return setRealInterval(handler, delay);
+                signInCheck.started++;
+                return setRealInterval(() => { if (!signInCheck.held) handler(); }, delay);
+            },
+        });
+    });
+    const holdSignInCheck = (held: boolean) => page.evaluate(held => {
+        const { signInCheck } = window as unknown as { signInCheck: { held: boolean; started: number } };
+        signInCheck.held = held;
+        return signInCheck.started;
+    }, held);
+    await page.goto('/');
+    const { fixture, before } = await verifiedFixture(page, request, 'two-tabs');
+    await signIn(page, fixture);
+    await showAccount(page, fixture.account);
+    const second = await context.newPage();
+    await observePage(second);
+    await second.goto(new URL('/#/dashboard', page.url()).href);
+    await expect(dashboard(second)).toBeVisible();
+    second.once('dialog', dialog => void dialog.accept());
+    await second.locator('aside:visible').getByText('Logout', { exact: true }).click();
+    await expect(login(second)).toBeVisible();
+    await expect(login(page)).toBeVisible();
+
+    expect(await holdSignInCheck(true), 'The first tab checks for sign-ins every 800 ms').toBeGreaterThan(0);
+    await signIn(second, fixture);
+    await expect.poll(async () => (await history(second)).some(event => event.kind === 'error')).toBe(true);
+    await holdSignInCheck(false);
+    await showAccount(second, fixture.account);
+    await expect(second.getByText(errorBody, { exact: true })).toHaveCount(0);
+    expect(await savedData(second, request, fixture.uid)).toEqual(before);
+    await showAccount(page, fixture.account);
 });
 
 test('G4 protected visits require sign-in and a wrong password stays on the form', async ({ page, request }) => {

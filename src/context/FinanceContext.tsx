@@ -179,11 +179,16 @@ export const FinanceProvider: React.FC<{ children: ReactNode }> = ({ children })
     return <FinanceSession key={user?.uid ?? 'signed-out'}>{children}</FinanceSession>;
 };
 
+/** How many times in a row refused reads open again before the error screen shows. */
+const MAX_READ_RETRIES = 3;
+
 const FinanceSession: React.FC<{ children: ReactNode }> = ({ children }) => {
     const { user } = useAuth();
     const [loading, setLoading] = useState(true);
     const [syncError, setSyncError] = useState<string | null>(null);
     const [migrationReady, setMigrationReady] = useState(false);
+    const [readAttempt, setReadAttempt] = useState(0);
+    const readRetries = useRef(0);
 
     // Initial Empty State (Populated by Firestore)
     const [transactions, setTransactions] = useState<Transaction[]>([]);
@@ -221,6 +226,7 @@ const FinanceSession: React.FC<{ children: ReactNode }> = ({ children }) => {
 
         const userId = user.uid;
         let active = true;
+        let retry: ReturnType<typeof setTimeout> | undefined;
         const unsubscribers: (() => void)[] = [];
 
         // Track which collections have had their initial load
@@ -236,7 +242,9 @@ const FinanceSession: React.FC<{ children: ReactNode }> = ({ children }) => {
             loadedCollections.add(name);
             if (fromCache) serverLoadedCollections.delete(name);
             else serverLoadedCollections.add(name);
-            setMigrationReady(serverLoadedCollections.size === collectionsToLoad.size);
+            const serverLoaded = serverLoadedCollections.size === collectionsToLoad.size;
+            if (serverLoaded) readRetries.current = 0;
+            setMigrationReady(serverLoaded);
             // Only set loading to false when ALL collections have fired their first snapshot
             if (loadedCollections.size >= collectionsToLoad.size) {
                 setSyncError(null);
@@ -250,6 +258,17 @@ const FinanceSession: React.FC<{ children: ReactNode }> = ({ children }) => {
             serverLoadedCollections.delete(name);
             setMigrationReady(false);
             setLoading(true); // Incomplete reads must never unlock migrations.
+            if (retry) return;
+            // Tabs share one Firestore connection, and the tab that owns it reads
+            // with its own sign-in. That tab learns of a sign-in made here up to a
+            // second later. Until then the server refuses these reads, and a refused
+            // listener never recovers, so open every read again (BL-088).
+            const refused = error instanceof Error && 'code' in error && error.code === 'permission-denied';
+            if (refused && readRetries.current < MAX_READ_RETRIES) {
+                readRetries.current += 1;
+                retry = setTimeout(() => setReadAttempt(attempt => attempt + 1), readRetries.current * 1000);
+                return;
+            }
             setSyncError('Could not load your finances. Refresh to try again.');
             console.error(`[Finance sync] ${name}:`, error);
         };
@@ -345,9 +364,10 @@ const FinanceSession: React.FC<{ children: ReactNode }> = ({ children }) => {
 
         return () => {
             active = false;
+            clearTimeout(retry);
             unsubscribers.forEach(unsub => unsub());
         };
-    }, [user?.uid]);
+    }, [user?.uid, readAttempt]);
 
     // --- MIGRATION: sinking funds are goals (BL-O102) ---
     //
