@@ -21,7 +21,8 @@ interface ManageAccountsModalProps {
  * retires, and this list is its last entry point: `handleEdit` already sends a
  * liability row to the Debt Manager, and the list above already renders debts
  * rather than liability accounts. So a card is created where it is managed, and
- * there is one object for it rather than two.
+ * there is one object for it rather than two. An old liability account that no
+ * debt links to is listed with Delete only (BL-087), since this form cannot hold it.
  */
 const ACCOUNT_TYPES: { value: string; label: string; disabled?: boolean }[] = [
     { value: 'checking', label: 'Checking' },
@@ -85,7 +86,7 @@ const AccountsEditor: React.FC<AccountsEditorProps> = ({ onClose, initialView = 
         // 1. Accounts, except a liability that its linked debt already shows below.
         // BL-O54: shared rule — see src/utils/netWorth.ts
         // BL-087: a liability with no debt still counts as money owed, so it must
-        // be listed here. No other screen can edit or delete it.
+        // be listed here. No other screen can show or delete it.
         const linkedAccountIds = new Set(debts.map(d => d.linkedAccountId));
         const shownAccounts = accounts.filter(a => !isLiabilityAccount(a) || !linkedAccountIds.has(a.id));
 
@@ -342,6 +343,9 @@ const AccountsEditor: React.FC<AccountsEditorProps> = ({ onClose, initialView = 
                                                             {acc.type.replace('_', ' ')}
                                                             {acc.type === 'bnpl' && <span className="text-[9px] bg-pink-500/10 text-pink-500 px-1 rounded">PAY LATER</span>}
                                                         </div>
+                                                        {!acc.id.startsWith('debt-') && isLiabilityAccount(acc) && (
+                                                            <p className="text-[10px] text-[var(--color-text-muted)]">Not in Debt Manager. If you still owe this, add it there. Then delete this row.</p>
+                                                        )}
                                                     </div>
                                                 </div>
                                                 <div className="flex items-center gap-3">
@@ -356,15 +360,17 @@ const AccountsEditor: React.FC<AccountsEditorProps> = ({ onClose, initialView = 
                                                             </div>
                                                         )}
                                                     </div>
-                                                    <button
-                                                        onClick={() => handleEdit(acc)}
-                                                        className="p-1.5 rounded-lg text-[var(--color-text-muted)] hover:text-primary hover:bg-primary/10 transition-colors"
-                                                        title={acc.id.startsWith('debt-') ? "Go to Debt Manager" : "Edit Account"}
-                                                    >
-                                                        <span className="material-symbols-outlined text-[18px]">
-                                                            {acc.id.startsWith('debt-') ? 'arrow_forward' : 'edit'}
-                                                        </span>
-                                                    </button>
+                                                    {(acc.id.startsWith('debt-') || !isLiabilityAccount(acc)) && (
+                                                        <button
+                                                            onClick={() => handleEdit(acc)}
+                                                            className="p-1.5 rounded-lg text-[var(--color-text-muted)] hover:text-primary hover:bg-primary/10 transition-colors"
+                                                            title={acc.id.startsWith('debt-') ? "Go to Debt Manager" : "Edit Account"}
+                                                        >
+                                                            <span className="material-symbols-outlined text-[18px]">
+                                                                {acc.id.startsWith('debt-') ? 'arrow_forward' : 'edit'}
+                                                            </span>
+                                                        </button>
+                                                    )}
 
                                                     {/* Hide Delete for Debt-derived accounts - force delete in Debt Manager */}
                                                     {!acc.id.startsWith('debt-') && (

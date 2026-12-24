@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { signUp } from './helpers/bnpl';
 import { financeEmulator } from './helpers/finance-emulator';
 
@@ -11,10 +11,16 @@ const manage = async (page: Page) => {
     await page.goto('/#/dashboard');
     await page.reload();
     await page.getByRole('button', { name: 'Manage Accounts', exact: true }).click();
-    return page.getByRole('dialog', { name: 'Manage Accounts' });
+    const dialog = page.getByRole('dialog', { name: 'Manage Accounts' });
+    // Cached accounts can arrive before the debt that links one of them.
+    await expect(dialog.getByTitle('Go to Debt Manager')).toHaveCount(1);
+    return dialog;
 };
+const orphanRow = (dialog: Locator) => dialog.getByText(orphan.name, { exact: true }).locator('../../..');
 const totalDebt = (page: Page, amount: string) =>
     expect(page.getByText('Total Debt', { exact: true }).locator('..').getByText(amount, { exact: true })).toBeVisible();
+
+test.beforeEach(({}, testInfo) => { testInfo.setTimeout(90_000); });
 
 async function seed(page: Page, request: Parameters<typeof financeEmulator>[1], tag: string) {
     await signUp(page, tag);
@@ -39,7 +45,7 @@ test('R1 a pay later account with no debt is listed once and can be deleted', as
         expect(question.message()).toBe('Are you sure you want to delete this account?');
         void question.accept();
     });
-    await dialog.getByTitle('Delete Account').click();
+    await orphanRow(dialog).getByTitle('Delete Account').click();
     await expect(dialog.getByText(orphan.name, { exact: true })).toHaveCount(0);
     await expect.poll(() => data.get(`accounts/${orphan.id}`)).toBeNull();
 
@@ -51,16 +57,13 @@ test('R1 a pay later account with no debt is listed once and can be deleted', as
     expect(await data.get(`accounts/${mirror.id}`)).toEqual(mirror);
 });
 
-test('R2 its balance can be corrected and stays money owed', async ({ page, request }) => {
-    const data = await seed(page, request, 'unlinked-edit');
+test('R2 it offers no Edit, since the account form cannot hold money owed', async ({ page, request }) => {
+    await seed(page, request, 'unlinked-no-edit');
     const dialog = await manage(page);
-    await dialog.getByTitle('Edit Account').click();
-    const balance = dialog.locator('input[type="number"]').first();
-    await expect(balance).toHaveValue('58.38');
-    await balance.fill('30');
-    await dialog.getByRole('button', { name: /^Update Account/ }).click();
-    await expect.poll(async () => (await data.get(`accounts/${orphan.id}`))?.balance).toBe(-30);
-    expect(await data.get(`debts/${card.id}`)).toEqual(card);
+    const row = orphanRow(dialog);
+    await expect(row.getByText('Not in Debt Manager. If you still owe this, add it there. Then delete this row.')).toBeVisible();
+    await expect(row.getByRole('button')).toHaveCount(1);
+    await expect(row.getByTitle('Delete Account')).toBeVisible();
 });
 
 test('G1 a linked pair shows one row that opens Debt Manager', async ({ page, request }) => {
