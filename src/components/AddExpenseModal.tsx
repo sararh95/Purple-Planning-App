@@ -1,6 +1,6 @@
 import { subscriptionPaymentStatus, subscriptionPaymentCategory } from '../utils/subscriptionMatching';
 import { paymentStatusFor } from '../utils/paymentStatus';
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { useFinance, WriteResult } from '../context/FinanceContext';
 import { Transaction, Budget, Debt, Subscription, IncomeSource, Account } from '../types';
 import { formatDateForDisplay, getTodayLocalDateString, parseLocalDate } from '../utils/dateUtils';
@@ -257,7 +257,8 @@ export const AddExpenseModal: React.FC<AddExpenseModalProps> = ({ onSave, onCanc
     }, [transaction, initialData, incomeSources, debts]);
 
     // BL-O191: automatic debt amounts follow the form; typed and saved amounts belong to the person.
-    useEffect(() => {
+    // BL-O238: a layout effect, so no key or click can land between a drawing and its automatic amount.
+    useLayoutEffect(() => {
         if (amountIsManual || !selectedDebt || selectedDebt.type === 'bnpl') return;
         const remaining = paymentStatusFor(selectedDebt, transactions, date.slice(0, 7)).remaining;
         setAmount(remaining ? remaining.toString() : '');

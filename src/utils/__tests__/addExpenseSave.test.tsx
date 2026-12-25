@@ -43,7 +43,7 @@ vi.mock('react', async importOriginal => {
         const s = slot();
         if (!s.ran || changed(s.deps, deps)) { s.ran = true; s.deps = deps; runner.effects.push(effect); }
     };
-    const hooks = { useState, useRef, useMemo, useEffect };
+    const hooks = { useState, useRef, useMemo, useEffect, useLayoutEffect: useEffect };
     return { ...actual, ...hooks, default: { ...actual, ...hooks } };
 });
 
