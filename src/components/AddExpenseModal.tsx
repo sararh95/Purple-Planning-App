@@ -1,6 +1,6 @@
 import { subscriptionPaymentStatus, subscriptionPaymentCategory } from '../utils/subscriptionMatching';
 import { paymentStatusFor } from '../utils/paymentStatus';
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { useFinance, WriteResult } from '../context/FinanceContext';
 import { Transaction, Budget, Debt, Subscription, IncomeSource, Account } from '../types';
 import { formatDateForDisplay, getTodayLocalDateString, parseLocalDate } from '../utils/dateUtils';
@@ -49,8 +49,7 @@ export const AddExpenseModal: React.FC<AddExpenseModalProps> = ({ onSave, onCanc
 
 
     const [amount, setAmount] = useState(transaction?.amount.toString() || '');
-    // A ref, not state: an effect still waiting from an earlier drawing must see the key that just landed (BL-O238).
-    const amountIsManual = useRef(!!transaction);
+    const [amountIsManual, setAmountIsManual] = useState(!!transaction);
     const [description, setDescription] = useState(transaction?.description || '');
     const [date, setDate] = useState(transaction?.date || getTodayLocalDateString());
     const [category, setCategory] = useState(transaction?.category || 'General');
@@ -203,7 +202,7 @@ export const AddExpenseModal: React.FC<AddExpenseModalProps> = ({ onSave, onCanc
         incomeSourceChanged.current = false;
         setReimbursementBudget(null);
         setLastPickedReimbursementCategory('');
-        amountIsManual.current = !!transaction;
+        setAmountIsManual(!!transaction);
         if (transaction) {
             setAmount(transaction.amount.toString());
             setCategory(transaction.category);
@@ -258,11 +257,12 @@ export const AddExpenseModal: React.FC<AddExpenseModalProps> = ({ onSave, onCanc
     }, [transaction, initialData, incomeSources, debts]);
 
     // BL-O191: automatic debt amounts follow the form; typed and saved amounts belong to the person.
-    useEffect(() => {
-        if (amountIsManual.current || !selectedDebt || selectedDebt.type === 'bnpl') return;
+    // BL-O238: a layout effect, so no key or click can land between a drawing and its automatic amount.
+    useLayoutEffect(() => {
+        if (amountIsManual || !selectedDebt || selectedDebt.type === 'bnpl') return;
         const remaining = paymentStatusFor(selectedDebt, transactions, date.slice(0, 7)).remaining;
         setAmount(remaining ? remaining.toString() : '');
-    }, [selectedDebt, transactions, date]);
+    }, [amountIsManual, selectedDebt, transactions, date]);
 
     // Selection Handlers
     const handleBudgetSelect = (budget: Budget) => {
@@ -360,7 +360,7 @@ export const AddExpenseModal: React.FC<AddExpenseModalProps> = ({ onSave, onCanc
         // Clear fields only if switching to general/income to avoid stale data
         if (type === 'general' || type === 'income') {
             setAmount('');
-            amountIsManual.current = false;
+            setAmountIsManual(false);
             setCategory('');
             setDescription('');
             setIsRecurring(false);
@@ -612,7 +612,7 @@ export const AddExpenseModal: React.FC<AddExpenseModalProps> = ({ onSave, onCanc
                                 step="0.01"
                                 value={amount}
                                 readOnly={!!transaction?.linkedInstallmentId || !!transaction?.isPlanRefund || selectedDebt?.type === 'bnpl'}
-                                onChange={(e) => { amountIsManual.current = true; setAmount(e.target.value); }}
+                                onChange={(e) => { setAmountIsManual(true); setAmount(e.target.value); }}
                                 placeholder="0.00"
                                 className={`w-full pl-10 pr-4 py-3.5 rounded-xl bg-gray-50 dark:bg-white/5 border border-gray-200 dark:border-white/10 text-gray-900 dark:text-white text-lg font-bold placeholder-gray-400 dark:placeholder-purple-300/30 focus:outline-none focus:ring-2 focus:border-transparent transition-all ${expenseType === 'income' ? 'focus:ring-emerald-500' : 'focus:ring-purple-500'
                                     }`}

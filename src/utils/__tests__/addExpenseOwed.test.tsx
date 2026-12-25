@@ -16,6 +16,7 @@ import type { Debt, Transaction } from '../../types';
 const runner = vi.hoisted(() => ({
     slots: [] as { value?: unknown; deps?: unknown[]; ran?: boolean }[],
     index: 0,
+    layoutEffects: [] as (() => unknown)[],
     effects: [] as (() => unknown)[],
     dirty: false,
 }));
@@ -38,11 +39,11 @@ vi.mock('react', async importOriginal => {
         if (!s.ran || changed(s.deps, deps)) { s.value = create(); s.deps = deps; s.ran = true; }
         return s.value;
     };
-    const useEffect = (effect: () => unknown, deps?: unknown[]) => {
+    const effectHook = (queue: 'layoutEffects' | 'effects') => (effect: () => unknown, deps?: unknown[]) => {
         const s = slot();
-        if (!s.ran || changed(s.deps, deps)) { s.ran = true; s.deps = deps; runner.effects.push(effect); }
+        if (!s.ran || changed(s.deps, deps)) { s.ran = true; s.deps = deps; runner[queue].push(effect); }
     };
-    const hooks = { useState, useRef, useMemo, useEffect };
+    const hooks = { useState, useRef, useMemo, useEffect: effectHook('effects'), useLayoutEffect: effectHook('layoutEffects') };
     return { ...actual, ...hooks, default: { ...actual, ...hooks } };
 });
 
@@ -76,11 +77,16 @@ const text = (node: unknown): string => Array.isArray(node) ? node.map(text).joi
 function mount(props: React.ComponentProps<typeof AddExpenseModal>) {
     runner.slots = [];
     let tree: unknown;
+    /** One drawing. Like React, layout effects run with it; the other effects wait. */
+    const draw = () => {
+        tree = AddExpenseModal(props);
+        for (const effect of runner.layoutEffects.splice(0)) effect();
+    };
     const settle = () => {
         for (let pass = 0; pass < 50; pass++) {
             runner.index = 0;
             runner.dirty = false;
-            tree = AddExpenseModal(props);
+            draw();
             const effects = runner.effects.splice(0);
             for (const effect of effects) effect();
             if (!runner.dirty) return;
@@ -95,13 +101,13 @@ function mount(props: React.ComponentProps<typeof AddExpenseModal>) {
     };
     return {
         refresh: settle,
-        /** A data snapshot is drawn, and the key lands before React runs the effects of that drawing (BL-O238). */
-        typeAmountWhileSnapshotLands(value: string) {
+        /** A data snapshot is drawn, and a key or a tab click lands before React runs the waiting effects of that drawing (BL-O238). */
+        whileSnapshotLands(action: { type: string } | { tab: string }) {
             runner.index = 0;
-            tree = AddExpenseModal(props);
+            draw();
             const waiting = runner.effects.splice(0);
-            expect(waiting.length).toBeGreaterThan(0);
-            find(el => el.type === 'input' && el.props.placeholder === '0.00', 'Amount').props.onChange({ target: { value } });
+            if ('type' in action) find(el => el.type === 'input' && el.props.placeholder === '0.00', 'Amount').props.onChange({ target: { value: action.type } });
+            else find(el => el.type === 'button' && !el.props.type && text(el) === action.tab, `${action.tab} tab`).props.onClick();
             for (const effect of waiting) effect();
             settle();
         },
@@ -181,11 +187,20 @@ describe('H17 BL-O191: Add Expense asks only what is left in the form month', ()
 
         finance.debts = [card({ balance: 220, targetPayment: 300 })];
         finance.transactions = [];
-        form.typeAmountWhileSnapshotLands('100');
+        form.whileSnapshotLands({ type: '100' });
 
         expect(form.amount().value).toBe('100');
         await form.submit();
         expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ amount: 100, principalAmount: 100, linkedDebtId: 'store' }));
+    });
+    it.each(['nothing', '100'])('leaves the amount empty on the Expense tab clicked as a snapshot lands, after %s was typed (BL-O238)', typed => {
+        finance.debts = [card({ balance: 220, targetPayment: 300 })];
+        const form = open(); form.clickTab('Debt'); form.clickTile('Store Card');
+        if (typed !== 'nothing') form.typeAmount(typed);
+        finance.debts = [card({ balance: 220, targetPayment: 300 })];
+        finance.transactions = [];
+        form.whileSnapshotLands({ tab: 'Expense' });
+        expect(form.amount().value).toBe('');
     });
     it('fills the amount again after a typed one is cleared by the Expense tab', () => {
         const form = open(); form.clickTab('Debt'); form.clickTile('Store Card'); form.typeAmount('7.50');
