@@ -336,6 +336,32 @@ const IncomeScreen: React.FC = () => {
                             </button>
                         </div>
                     )}
+
+                    {/* Custom Date Range Inputs */}
+                    {timeRange === 'Custom' && (
+                        <div className="flex items-center gap-2 flex-wrap">
+                            {(!customStartDate || !customEndDate) && (
+                                <span className="text-xs font-bold text-[var(--color-text-muted)]">
+                                    {`${selectedMonth.toLocaleString('en-US', { month: 'short', year: 'numeric' })} · pick 2 dates`}
+                                </span>
+                            )}
+                            <input
+                                type="date"
+                                aria-label="Start date"
+                                value={customStartDate}
+                                onChange={(e) => setCustomStartDate(e.target.value)}
+                                className="px-2 py-1.5 bg-[var(--color-background-surface)] border border-[var(--color-surface-border)] rounded-lg text-xs font-bold text-[var(--color-text-main)]"
+                            />
+                            <span className="text-[var(--color-text-muted)] text-xs">→</span>
+                            <input
+                                type="date"
+                                aria-label="End date"
+                                value={customEndDate}
+                                onChange={(e) => setCustomEndDate(e.target.value)}
+                                className="px-2 py-1.5 bg-[var(--color-background-surface)] border border-[var(--color-surface-border)] rounded-lg text-xs font-bold text-[var(--color-text-main)]"
+                            />
+                        </div>
+                    )}
                 </div>
             </header>
 
