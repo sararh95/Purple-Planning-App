@@ -49,7 +49,8 @@ export const AddExpenseModal: React.FC<AddExpenseModalProps> = ({ onSave, onCanc
 
 
     const [amount, setAmount] = useState(transaction?.amount.toString() || '');
-    const [amountIsManual, setAmountIsManual] = useState(!!transaction);
+    // A ref, not state: an effect still waiting from an earlier drawing must see the key that just landed (BL-O238).
+    const amountIsManual = useRef(!!transaction);
     const [description, setDescription] = useState(transaction?.description || '');
     const [date, setDate] = useState(transaction?.date || getTodayLocalDateString());
     const [category, setCategory] = useState(transaction?.category || 'General');
@@ -202,7 +203,7 @@ export const AddExpenseModal: React.FC<AddExpenseModalProps> = ({ onSave, onCanc
         incomeSourceChanged.current = false;
         setReimbursementBudget(null);
         setLastPickedReimbursementCategory('');
-        setAmountIsManual(!!transaction);
+        amountIsManual.current = !!transaction;
         if (transaction) {
             setAmount(transaction.amount.toString());
             setCategory(transaction.category);
@@ -258,10 +259,10 @@ export const AddExpenseModal: React.FC<AddExpenseModalProps> = ({ onSave, onCanc
 
     // BL-O191: automatic debt amounts follow the form; typed and saved amounts belong to the person.
     useEffect(() => {
-        if (amountIsManual || !selectedDebt || selectedDebt.type === 'bnpl') return;
+        if (amountIsManual.current || !selectedDebt || selectedDebt.type === 'bnpl') return;
         const remaining = paymentStatusFor(selectedDebt, transactions, date.slice(0, 7)).remaining;
         setAmount(remaining ? remaining.toString() : '');
-    }, [amountIsManual, selectedDebt, transactions, date]);
+    }, [selectedDebt, transactions, date]);
 
     // Selection Handlers
     const handleBudgetSelect = (budget: Budget) => {
@@ -359,7 +360,7 @@ export const AddExpenseModal: React.FC<AddExpenseModalProps> = ({ onSave, onCanc
         // Clear fields only if switching to general/income to avoid stale data
         if (type === 'general' || type === 'income') {
             setAmount('');
-            setAmountIsManual(false);
+            amountIsManual.current = false;
             setCategory('');
             setDescription('');
             setIsRecurring(false);
@@ -611,7 +612,7 @@ export const AddExpenseModal: React.FC<AddExpenseModalProps> = ({ onSave, onCanc
                                 step="0.01"
                                 value={amount}
                                 readOnly={!!transaction?.linkedInstallmentId || !!transaction?.isPlanRefund || selectedDebt?.type === 'bnpl'}
-                                onChange={(e) => { setAmountIsManual(true); setAmount(e.target.value); }}
+                                onChange={(e) => { amountIsManual.current = true; setAmount(e.target.value); }}
                                 placeholder="0.00"
                                 className={`w-full pl-10 pr-4 py-3.5 rounded-xl bg-gray-50 dark:bg-white/5 border border-gray-200 dark:border-white/10 text-gray-900 dark:text-white text-lg font-bold placeholder-gray-400 dark:placeholder-purple-300/30 focus:outline-none focus:ring-2 focus:border-transparent transition-all ${expenseType === 'income' ? 'focus:ring-emerald-500' : 'focus:ring-purple-500'
                                     }`}

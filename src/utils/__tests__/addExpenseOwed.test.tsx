@@ -95,6 +95,16 @@ function mount(props: React.ComponentProps<typeof AddExpenseModal>) {
     };
     return {
         refresh: settle,
+        /** A data snapshot is drawn, and the key lands before React runs the effects of that drawing (BL-O238). */
+        typeAmountWhileSnapshotLands(value: string) {
+            runner.index = 0;
+            tree = AddExpenseModal(props);
+            const waiting = runner.effects.splice(0);
+            expect(waiting.length).toBeGreaterThan(0);
+            find(el => el.type === 'input' && el.props.placeholder === '0.00', 'Amount').props.onChange({ target: { value } });
+            for (const effect of waiting) effect();
+            settle();
+        },
         /** A tab in the tab bar: Expense, Debt, Subscription, Income. */
         clickTab(label: string) { find(el => el.type === 'button' && !el.props.type && text(el) === label, `${label} tab`).props.onClick(); settle(); },
         /** A tile in a picker, by the name printed on it: a debt, or a category. */
@@ -161,6 +171,27 @@ describe('H17 BL-O191: Add Expense asks only what is left in the form month', ()
         const expected = expect.objectContaining({ amount: editing ? 100 : 7.5, principalAmount: editing ? 100 : 7.5, linkedDebtId: 'store' });
         if (editing) expect(onUpdate).toHaveBeenCalledWith('pay', expected);
         else expect(onSave).toHaveBeenCalledWith(expected);
+    });
+    it.each(['Pay Now', 'the Debt tab'])('keeps 100 typed from %s when a snapshot lands with the first key (BL-O238)', async from => {
+        finance.debts = [card({ balance: 220, targetPayment: 300 })];
+        const onSave = vi.fn();
+        const form = mount({ onSave, onCancel: vi.fn(), initialData: from === 'Pay Now' ? { date: '2026-11-05', amount: 220, linkedDebtId: 'store' } : { date: '2026-11-05' } });
+        if (from === 'the Debt tab') { form.clickTab('Debt'); form.clickTile('Store Card'); }
+        expect(form.amount().value).toBe('220');
+
+        finance.debts = [card({ balance: 220, targetPayment: 300 })];
+        finance.transactions = [];
+        form.typeAmountWhileSnapshotLands('100');
+
+        expect(form.amount().value).toBe('100');
+        await form.submit();
+        expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ amount: 100, principalAmount: 100, linkedDebtId: 'store' }));
+    });
+    it('fills the amount again after a typed one is cleared by the Expense tab', () => {
+        const form = open(); form.clickTab('Debt'); form.clickTile('Store Card'); form.typeAmount('7.50');
+        form.clickTab('Expense'); expect(form.amount().value).toBe('');
+        form.clickTab('Debt'); form.clickTile('Store Card');
+        expect(form.amount().value).toBe('20');
     });
     it.each([false, true])('refuses to save a deleted debt for an existing payment: %s', async editing => {
         const onSave = vi.fn(); const onUpdate = vi.fn(); const onCancel = vi.fn();
