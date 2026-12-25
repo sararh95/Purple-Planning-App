@@ -6,7 +6,7 @@ import type { Debt } from '../../types';
 
 const finance = vi.hoisted(() => ({
     transactions: [], budgets: [], accounts: [], allBNPLPlans: [], subscriptions: [], incomeSources: [],
-    debts: [] as Debt[], debtStrategy: 'avalanche', setDebtStrategy: () => undefined,
+    debts: [] as Debt[], get spendingDebts() { return this.debts; }, debtStrategy: 'avalanche', setDebtStrategy: () => undefined,
     addExpense: async () => ({ ok: true }), updateTransaction: async () => ({ ok: true }),
     deleteTransaction: async () => true, projectedSafeToSpend: 0,
     deleteDebt: async () => undefined, updateDebt: async () => undefined, isMonthLocked: () => false,

@@ -26,7 +26,7 @@ import AIChatDrawer from '../components/ai/AIChatDrawer';
 
 const AIHub: React.FC = () => {
     const [isChatOpen, setIsChatOpen] = useState(false);
-    const { budgets, debts, transactions } = useFinance();
+    const { budgets, debts, spendingDebts, transactions } = useFinance();
 
     const toolAnalysis = useMemo(() => {
         // Budget health — a category is "on track" unless it is overspent.
@@ -42,7 +42,7 @@ const AIHub: React.FC = () => {
         const monthId = getCurrentMonthId();
         const thisMonth = transactions.filter(t => (t.date || '').slice(0, 7) === monthId);
         const income = thisMonth.filter(t => t.type === 'income').reduce((s, t) => s + t.amount, 0);
-        const spent = spendingTotals(thisMonth, debts).spending;
+        const spent = spendingTotals(thisMonth, spendingDebts).spending;
         const savedPct = income > 0 ? Math.round(((income - spent) / income) * 100) : null;
 
         return [
@@ -71,7 +71,7 @@ const AIHub: React.FC = () => {
                     : `${savedPct}% of income saved this month`
             }
         ];
-    }, [budgets, debts, transactions]);
+    }, [budgets, debts, spendingDebts, transactions]);
 
     return (
         <>

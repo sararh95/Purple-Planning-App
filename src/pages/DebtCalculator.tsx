@@ -138,7 +138,8 @@ const DebtCalculator: React.FC = () => {
     if (pendingDelete && deleteDebt && deleteReadsReady) {
         if (pendingDelete.kind === 'debt') {
             const count = transactions.filter(row => row.linkedDebtId === deleteDebt.id || row.sourceDebtId === deleteDebt.id).length;
-            deleteQuestion = debtDeleteQuestion(deleteDebt, count, linkedAccountName(deleteDebt));
+            const cardPayments = deleteDebt.type === 'credit_card' ? transactions.filter(row => row.type === 'expense' && row.linkedDebtId === deleteDebt.id).length : 0;
+            deleteQuestion = debtDeleteQuestion(deleteDebt, count, linkedAccountName(deleteDebt), cardPayments);
         } else if (pendingDelete.kind === 'provider') {
             // deleteDebt removes every plan document and the embedded plans.
             const all = new Map<string, BNPLPlan>();

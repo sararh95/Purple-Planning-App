@@ -19,6 +19,8 @@ const staysLine = (count: number, word: string) => count === 0
 /** null: no linked account. '': linked, but the browser cannot see its name. */
 const linkedLine = (linkedAccountName: string | null) => linkedAccountName === null ? ''
     : linkedAccountName ? ` Its linked account ${linkedAccountName} goes too.` : ' Its linked account goes too.';
+/** BL-O449: said for a card, on both ways to delete one. */
+export const CARD_PAYMENTS_LINE = 'Its past payments still do not count as spending, except for interest.';
 const FINAL = 'This cannot be undone.';
 
 export function planDeleteQuestion(plan: Pick<BNPLPlan, 'merchant' | 'installments' | 'remainingBalance'>, providerName: string, payments: number): DeleteQuestion {
@@ -42,12 +44,12 @@ export function providerDeleteQuestion(providerName: string, planNames: string[]
     };
 }
 
-export function debtDeleteQuestion(debt: Pick<Debt, 'name' | 'balance'>, transactions: number, linkedAccountName: string | null): DeleteQuestion {
+export function debtDeleteQuestion(debt: Pick<Debt, 'name' | 'balance'>, transactions: number, linkedAccountName: string | null, cardPayments = 0): DeleteQuestion {
     const balance = debt.balance || 0;
     const owed = balance < 0 ? `${formatCurrency(-balance)} credit` : `${formatCurrency(balance)} owed`;
     return {
         title: `Delete ${debt.name}?`,
-        message: `Delete ${debt.name} (${owed})?${linkedLine(linkedAccountName)} ${staysLine(transactions, 'transaction')} ${FINAL}`,
+        message: `Delete ${debt.name} (${owed})?${linkedLine(linkedAccountName)} ${staysLine(transactions, 'transaction')}${cardPayments > 0 ? ` ${CARD_PAYMENTS_LINE}` : ''} ${FINAL}`,
         confirmText: 'Delete debt'
     };
 }

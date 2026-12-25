@@ -42,6 +42,7 @@ const financeData = (): ChatFinanceData => ({
     goals: [{ id: 'g1', name: 'Vacation', targetAmount: 3000, savedAmount: 500 }] as any,
     subscriptions: [{ id: 's1', name: 'Streamly', cost: 12 }] as any,
     debts: [{ id: 'd1', name: 'Visa', balance: -1500, rate: 19 }] as any,
+    spendingDebts: [],
     accounts: [{ id: 'a1', name: 'Checking', type: 'checking', balance: 2200 }] as any,
     sinkingFunds: [{ id: 'f1', name: 'Car repair', savedAmount: 150 }] as any
 });
@@ -50,6 +51,7 @@ describe('buildChatContext', () => {
     it('H3 gives AI spending and card principal separately without changing recorded amounts', () => {
         const data = financeData();
         data.debts = [{ id: 'card', type: 'credit_card', name: 'Mock Card', balance: 100, rate: 0, minPayment: 30 }];
+        data.spendingDebts = data.debts;
         data.transactions = [
             { id: 'dinner', date: '2026-11-04', type: 'expense', category: 'Food', description: 'Dinner', amount: 30, sourceDebtId: 'card' },
             { id: 'payment', date: '2026-11-04', type: 'expense', category: 'Debt Repayment', description: 'Payment', amount: 30, principalAmount: 25, linkedDebtId: 'card' },
@@ -64,6 +66,11 @@ describe('buildChatContext', () => {
                 expect(payment.debtPaymentPrincipal).toBe(25);
             }
         }
+        // BL-O449: the card is deleted. The sums stay, and no debt is made up.
+        data.debts = []; data.spendingDebts = [{ id: 'card', type: 'credit_card' }];
+        const after = buildChatContext('general', data) as any;
+        expect(after.spendingSummary).toEqual({ spending: 35, debtPayments: 25 });
+        expect(after.summary.totalDebt).toBe(0);
         expect(data.transactions[1].amount).toBe(30);
         expect(data.transactions[1]).not.toHaveProperty('spendingAmount');
     });
@@ -115,7 +122,7 @@ describe('buildChatContext', () => {
     it('an empty account produces a summary rather than throwing', () => {
         const empty: ChatFinanceData = {
             transactions: [], budgets: [], goals: [],
-            subscriptions: [], debts: [], accounts: [], sinkingFunds: []
+            subscriptions: [], debts: [], spendingDebts: [], accounts: [], sinkingFunds: []
         };
         expect(() => buildChatContext('full_audit', empty)).not.toThrow();
         expect((buildChatContext('general', empty) as any).summary.totalDebt).toBe(0);

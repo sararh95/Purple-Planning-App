@@ -76,7 +76,7 @@ const DataExportCard: React.FC = () => {
                 }
             };
             const names = ['transactions', 'budgets', 'goals', 'accounts', 'subscriptions',
-                'debts', 'incomeSources', 'sinkingFunds', 'loanAllocations', 'monthlyClosures', 'snapshots'];
+                'debts', 'deletedCards', 'incomeSources', 'sinkingFunds', 'loanAllocations', 'monthlyClosures', 'snapshots'];
             const [settings, bnplPlans, records] = await Promise.all([
                 read('settings/preferences', async () => {
                     const snap = await getDocFromServer(doc(db, 'users', user.uid, 'settings', 'preferences'));

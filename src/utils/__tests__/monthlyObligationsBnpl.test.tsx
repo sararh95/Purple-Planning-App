@@ -28,7 +28,7 @@ import type { Account, BNPLInstallment, BNPLPlan, Debt, Transaction } from '../.
 
 const finance = vi.hoisted(() => ({
     transactions: [] as unknown[], goals: [], budgets: [], subscriptions: [], loanAllocations: [],
-    accounts: [] as unknown[], debts: [] as unknown[],
+    accounts: [] as unknown[], debts: [] as unknown[], get spendingDebts() { return this.debts; },
     allBNPLPlans: [] as unknown[], bnplPlansIncludingHistory: [] as unknown[],
     cashAvailabilityBreakdown: { cash: 0, reservedGoals: 0, unpaidBills: 0, unpaidDebts: 0, available: 0 },
     loading: false,

@@ -30,6 +30,7 @@ import { bnplPaymentId, bnplRefundId } from '../utils/paymentCommandId';
 import { splitPlanRefund, refundFingerprint, refundRows, refundRowIds, paymentIdsFor, destinationKey, type RefundDestination, type RefundPaymentRow } from '../utils/bnplRefund';
 import { cashAvailability } from '../utils/cashAvailability';
 import { isLiabilityAccount } from '../utils/netWorth';
+import { debtsForSpending, type SpendingDebt } from '../utils/spendingTotals';
 import { finalizeMonthCommand, reopenMonthCommand, saveMonthDraftCommand } from '../services/monthClosure';
 import { correctDebtBalanceCommand, editDebtCommand, graduateStudentLoanCommand, type DebtDetailsEdit } from '../services/debtCorrection';
 import { editAccountBalanceCommand } from '../services/accountEdit';
@@ -65,6 +66,8 @@ export type WriteResult =
 export interface BudgetIncomeBasis { incomeSource: 'current' | 'average' | 'lowest'; manualIncome: number | null; }
 
 interface FinanceContextType extends FinanceState {
+    /** Live debts plus deleted cards. Only for the spending sums (BL-O449). */
+    spendingDebts: readonly SpendingDebt[];
     budgetIncomeByMonth: Record<string, BudgetIncomeBasis>;
     saveBudgetIncome: (month: string, basis: BudgetIncomeBasis) => Promise<boolean>;
     loading: boolean;
@@ -200,6 +203,8 @@ const FinanceSession: React.FC<{ children: ReactNode }> = ({ children }) => {
     const [budgetActive, setBudgetActive] = useState<boolean>(false);
     const [subscriptions, setSubscriptions] = useState<Subscription[]>([]);
     const [debts, setDebts] = useState<Debt[]>([]);
+    const [deletedCards, setDeletedCards] = useState<SpendingDebt[]>([]);
+    const spendingDebts = React.useMemo(() => debtsForSpending(debts, deletedCards), [debts, deletedCards]);
     const [debtStrategy, setDebtStrategy] = useState<'snowball' | 'avalanche' | 'hybrid'>('avalanche');
     const [incomeSources, setIncomeSources] = useState<IncomeSource[]>([]);
     const [sinkingFunds, setSinkingFunds] = useState<SinkingFund[]>([]);
@@ -232,7 +237,7 @@ const FinanceSession: React.FC<{ children: ReactNode }> = ({ children }) => {
         // Track which collections have had their initial load
         const collectionsToLoad = new Set([
             'transactions', 'goals', 'budgets', 'accounts',
-            'subscriptions', 'debts', 'incomeSources', 'sinkingFunds', 'loanAllocations', 'settings', 'monthlyClosures', 'bnpl_plans'
+            'subscriptions', 'debts', 'incomeSources', 'sinkingFunds', 'loanAllocations', 'settings', 'monthlyClosures', 'bnpl_plans', 'deletedCards'
         ]);
         const loadedCollections = new Set<string>();
         const serverLoadedCollections = new Set<string>();
@@ -300,6 +305,7 @@ const FinanceSession: React.FC<{ children: ReactNode }> = ({ children }) => {
         subscribe('accounts', setAccounts);
         subscribe('subscriptions', setSubscriptions);
         subscribe('debts', setDebts);
+        subscribe('deletedCards', setDeletedCards);
         subscribe('incomeSources', setIncomeSources);
         subscribe('sinkingFunds', setSinkingFunds);
         subscribe('loanAllocations', setLoanAllocations);
@@ -990,13 +996,11 @@ const FinanceSession: React.FC<{ children: ReactNode }> = ({ children }) => {
     };
 
     const deleteAccount = (id: string) => {
-        void deleteData('accounts', id);
-
-        // AUTO-SYNC: Delete linked Debt if it exists
+        // AUTO-SYNC: a linked debt goes with its account, by the one delete that
+        // also takes its plans and keeps the note of a card (BL-O449).
         const linkedDebt = debts.find(d => d.linkedAccountId === id);
-        if (linkedDebt) {
-            void deleteData('debts', linkedDebt.id);
-        }
+        if (linkedDebt) void deleteDebt(linkedDebt.id);
+        else void deleteData('accounts', id);
     };
 
     const addSubscription = (sub: Subscription) => saveData('subscriptions', sub);
@@ -1083,6 +1087,7 @@ const FinanceSession: React.FC<{ children: ReactNode }> = ({ children }) => {
     const deleteDebt = async (id: string) => {
         // Find existing debt to check for linked account
         const existingDebt = debts.find(d => d.id === id);
+        if (!user || !existingDebt) return; // Already gone, for example in another tab.
 
         // BL-O109: take the plans with it.
         //
@@ -1093,33 +1098,28 @@ const FinanceSession: React.FC<{ children: ReactNode }> = ({ children }) => {
         // rendered forever as "<merchant> (Unknown Provider)" with no UI
         // anywhere that could reach them: undeletable ghosts holding real money.
         //
-        // Plans first, then the debt. A failure part-way leaves the provider in
-        // place with fewer plans — visible, reachable, and fixable by trying
-        // again — rather than a deleted provider with orphans behind it.
-        if (existingDebt?.type === 'bnpl' && user) {
+        // One batch: the plans, the debt, its linked account and the note of a
+        // card go together or not at all.
+        const batch = writeBatch(db);
+        if (existingDebt.type === 'bnpl') {
             try {
                 const plansSnap = await getDocs(
                     collection(db, 'users', user.uid, 'debts', id, 'bnpl_plans')
                 );
-                if (!plansSnap.empty) {
-                    const batch = writeBatch(db);
-                    plansSnap.docs.forEach(d => batch.delete(d.ref));
-                    await batch.commit();
-                }
+                plansSnap.docs.forEach(d => batch.delete(d.ref));
             } catch (error) {
-                console.error('[deleteDebt] could not delete BNPL plans', error);
+                console.error('[deleteDebt] could not read BNPL plans', error);
                 toast.error('Could not delete this provider’s plans — nothing was removed.');
                 return;
             }
         }
 
-        // Delete the debt
-        void deleteData('debts', id);
-
-        // AUTO-SYNC: Delete linked Account if exists
-        if (existingDebt?.linkedAccountId) {
-            void deleteData('accounts', existingDebt.linkedAccountId);
-        }
+        batch.delete(doc(db, 'users', user.uid, 'debts', id));
+        if (existingDebt.linkedAccountId) batch.delete(doc(db, 'users', user.uid, 'accounts', existingDebt.linkedAccountId));
+        // BL-O449: the payments of a deleted card stay card payments. Their rows
+        // cannot be marked, because a closed month refuses the change.
+        if (existingDebt.type === 'credit_card') batch.set(doc(db, 'users', user.uid, 'deletedCards', id), { id, type: 'credit_card' });
+        void commitWrite(batch.commit(), `delete debt ${id}`);
     };
 
     const addIncomeSource = (source: Omit<IncomeSource, 'id'>) => {
@@ -2076,7 +2076,7 @@ const FinanceSession: React.FC<{ children: ReactNode }> = ({ children }) => {
             loading,
             syncError,
             transactions, budgets, goals, accounts, budgetStrategy, budgetActive, budgetIncomeByMonth, saveBudgetIncome,
-            subscriptions, debts, debtStrategy, incomeSources, sinkingFunds,
+            subscriptions, debts, spendingDebts, debtStrategy, incomeSources, sinkingFunds,
             projectedSafeToSpend,
             cashAvailabilityBreakdown,
             addTransaction, updateTransaction, deleteTransaction, updateBudget, addBudget, deleteBudget,

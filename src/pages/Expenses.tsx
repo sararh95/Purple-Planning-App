@@ -36,7 +36,7 @@ const INSIGHT_NOUN: Partial<Record<NonNullable<Debt['type']>, string>> = {
 };
 
 const ExpensesScreen: React.FC = () => {
-    const { transactions, budgets, debts, debtStrategy, setDebtStrategy, addExpense, updateTransaction, deleteTransaction, projectedSafeToSpend, deleteDebt, updateDebt, isMonthLocked } = useFinance();
+    const { transactions, budgets, debts, spendingDebts, debtStrategy, setDebtStrategy, addExpense, updateTransaction, deleteTransaction, projectedSafeToSpend, deleteDebt, updateDebt, isMonthLocked } = useFinance();
     const [timeRange, setTimeRange] = useState('Monthly');
     const [selectedMonth, setSelectedMonth] = useState(new Date());
     const [showMonthPicker, setShowMonthPicker] = useState(false);
@@ -82,7 +82,7 @@ const ExpensesScreen: React.FC = () => {
         );
     }, [expenseTransactions, searchTerm]);
 
-    const { spending: totalExpenses, debtPayments } = useMemo(() => spendingTotals(expenseTransactions, debts), [expenseTransactions, debts]);
+    const { spending: totalExpenses, debtPayments } = useMemo(() => spendingTotals(expenseTransactions, spendingDebts), [expenseTransactions, spendingDebts]);
 
     // Calculate Trend
     const expenseTrend = useMemo(() => {
@@ -96,7 +96,7 @@ const ExpensesScreen: React.FC = () => {
                 if (t.type !== 'expense') return false;
                 const d = parseLocalDate(t.date);
                 return d.getMonth() === prevMonthDate.getMonth() && d.getFullYear() === prevMonthDate.getFullYear();
-            }), debts).spending;
+            }), spendingDebts).spending;
         } else if (timeRange === 'Daily') {
             const yesterday = new Date(now);
             yesterday.setDate(now.getDate() - 1);
@@ -104,7 +104,7 @@ const ExpensesScreen: React.FC = () => {
                 if (t.type !== 'expense') return false;
                 const d = parseLocalDate(t.date);
                 return d.toDateString() === yesterday.toDateString();
-            }), debts).spending;
+            }), spendingDebts).spending;
         }
         // Simplified for other ranges or just show 0 if calculation is complex/not needed
 
@@ -114,7 +114,7 @@ const ExpensesScreen: React.FC = () => {
             return totalExpenses > 0 ? null : 0;
         }
         return ((totalExpenses - prevExpenses) / prevExpenses) * 100;
-    }, [totalExpenses, timeRange, transactions, selectedMonth, debts]);
+    }, [totalExpenses, timeRange, transactions, selectedMonth, spendingDebts]);
 
     const uncategorizedTransactions = useMemo(() =>
         expenseTransactions.filter(t => t.category === 'Uncategorized'),
@@ -124,7 +124,7 @@ const ExpensesScreen: React.FC = () => {
     const spendingByCategory = useMemo(() => {
         const map = new Map<string, number>();
         expenseTransactions.forEach(t => {
-            const amount = spendingTotals([t], debts).spending;
+            const amount = spendingTotals([t], spendingDebts).spending;
             if (amount !== 0) map.set(t.category, (map.get(t.category) || 0) + amount);
         });
         return Array.from(map.entries()).map(([name, amount]) => ({
@@ -132,7 +132,7 @@ const ExpensesScreen: React.FC = () => {
             amount,
             percent: totalExpenses > 0 ? (amount / totalExpenses) * 100 : 0
         })).sort((a, b) => b.amount - a.amount);
-    }, [expenseTransactions, totalExpenses, debts]);
+    }, [expenseTransactions, totalExpenses, spendingDebts]);
 
     // Debt Calculations
     const totalDebt = calculateTotalDebt(debts);

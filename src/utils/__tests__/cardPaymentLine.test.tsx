@@ -6,7 +6,7 @@ import type { Debt, Transaction } from '../../types';
 import { spendingTotals } from '../spendingTotals';
 
 const finance = vi.hoisted(() => ({
-    transactions: [] as Transaction[], debts: [] as Debt[], budgets: [], accounts: [],
+    transactions: [] as Transaction[], debts: [] as Debt[], get spendingDebts() { return this.debts; }, budgets: [], accounts: [],
     goals: [], subscriptions: [], allBNPLPlans: [], bnplPlansIncludingHistory: [], incomeSources: [],
     loanAllocations: [], monthlyClosures: [], loading: false,
     cashAvailabilityBreakdown: { available: 0, cash: 0, reservedGoals: 0, unpaidBills: 0, unpaidDebts: 0 },

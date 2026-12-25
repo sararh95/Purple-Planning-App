@@ -122,7 +122,7 @@ describe('BL-O224 JSON backup', () => {
             expect(payload[name], name).toEqual([{ id: `${name}-id`, storedOnly: name }]);
         }
         expect(payload.exportComplete).toBe(true);
-        expect(fixture.reads).toHaveLength(13);
+        expect(fixture.reads).toHaveLength(14);
         expect(fixture.cacheReads).toEqual([]);
         expect(payload.omittedCollections).toMatchObject({ _paymentState: expect.any(String), goalCommands: expect.any(String) });
     });
@@ -183,7 +183,7 @@ describe('BL-O224 JSON backup', () => {
         expect(downloaded).toBeDefined();
         const payload = JSON.parse(await downloaded!.text());
         expect(payload.exportComplete).toBe(false);
-        expect(payload.failedReads).toHaveLength(13);
+        expect(payload.failedReads).toHaveLength(14);
         expect(fixture.warning.mock.calls[0][0]).toMatch(/incomplete/i);
         expect(fixture.success).not.toHaveBeenCalled();
         expect(vi.getTimerCount()).toBe(0);
