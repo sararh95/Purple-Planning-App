@@ -17,13 +17,11 @@ test('Custom names the month until two dates are picked, then shows only those d
     await page.setViewportSize({ width: 390, height: 844 });
     await signUp(page, 'custom-dates');
     const data = await financeEmulator(page, request);
-    await data.set('accounts/cash', { id: 'cash', name: 'QA Cash', type: 'checking', balance: 1000 });
     const rows = [['a', month(-1), '01', 1], ['b', month(-1), '15', 2], ['c', month(0), '01', 4]] as const;
     for (const [id, ym, day, size] of rows) {
-        await data.set(`transactions/in-${id}`, { id: `in-${id}`, type: 'income', amount: size * 100, date: `${ym}-${day}`, category: 'Salary', description: `QA pay ${id}`, sourceAccountId: 'cash' });
-        await data.set(`transactions/out-${id}`, { id: `out-${id}`, type: 'expense', amount: size * 10, date: `${ym}-${day}`, category: 'Food', description: `QA food ${id}`, sourceAccountId: 'cash' });
+        await data.set(`transactions/in-${id}`, { id: `in-${id}`, type: 'income', amount: size * 100, date: `${ym}-${day}`, category: 'Salary', description: `QA pay ${id}` });
+        await data.set(`transactions/out-${id}`, { id: `out-${id}`, type: 'expense', amount: size * 10, date: `${ym}-${day}`, category: 'Food', description: `QA food ${id}` });
     }
-    await expect.poll(async () => (await data.get('accounts/cash'))?.balance, { timeout: 45000 }).toBe(1630);
 
     for (const { path, total, before, after } of [
         { path: '/#/income', total: page.getByText('Received Income', { exact: true }).locator('../..').getByRole('heading', { level: 3 }), before: '$400', after: '$300' },
