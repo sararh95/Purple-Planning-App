@@ -35,6 +35,7 @@ it('requires a contact email before a hosting deploy and passes it to the build'
         ?.trimEnd().split('\n').map(line => line.slice(10)).join('\n');
     const backupIndex = steps.findIndex(step => step.startsWith('name: Export Firestore (backup)'));
     const deployIndexes = steps.flatMap((step, index) => /\bfirebase deploy --only /.test(step) ? [index] : []);
+    const deployCommands = steps.flatMap(step => step.match(/\bfirebase deploy --only \S+/g) ?? []);
     const hostingBuilds = steps.filter(step => /^ {10}npm run build$/m.test(step));
 
     const failures: string[] = [];
@@ -65,8 +66,12 @@ it('requires a contact email before a hosting deploy and passes it to the build'
     }
     check(`Empty secret exits 1 with the expected message (${method})`, emptyRejected);
     check(`Set secret permits the workflow to continue (${method})`, setAccepted);
-    check('Guard precedes the backup and all three deploy steps', guardIndex >= 0
-        && backupIndex > guardIndex && deployIndexes.length === 3
+    check('The deploy steps are exactly rules, all functions, waitingPayments and hosting', deployCommands.join('\n') === [
+        'firebase deploy --only firestore:rules,firestore:indexes,storage', 'firebase deploy --only functions',
+        'firebase deploy --only functions:waitingPayments', 'firebase deploy --only hosting',
+    ].join('\n'));
+    check('Guard precedes the backup and every deploy step', guardIndex >= 0
+        && backupIndex > guardIndex && deployIndexes.length === 4
         && deployIndexes.every(index => index > guardIndex));
     check('The only hosting build binds VITE_CONTACT_EMAIL to the repository secret', hostingBuilds.length === 1
         && bindsContactEmail(hostingBuilds[0], 'VITE_CONTACT_EMAIL'));
