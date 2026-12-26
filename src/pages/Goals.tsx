@@ -3,6 +3,7 @@ import React, { useState, useMemo, useRef, useEffect } from 'react';
 import { useFinance } from '../context/FinanceContext';
 import { Goal } from '../types';
 import GoalContributionModal from '../components/GoalContributionModal';
+import GoalDeleteModal from '../components/GoalDeleteModal';
 import GoalPlanSummary from '../components/GoalPlanSummary';
 import { goalPlan, aggregateGoalPlan } from '../utils/goalPlan';
 import { combinedGoalProgress, goalProgressFill } from '../utils/goalProgress';
@@ -13,6 +14,8 @@ const GoalsScreen: React.FC = () => {
     const navigate = useNavigate();
     const { goals, addGoal, contributeToGoal } = useFinance();
     const [fundingGoalId, setFundingGoalId] = useState<string | null>(null);
+    const [deletingGoalId, setDeletingGoalId] = useState<string | null>(null);
+    const deletingGoal = goals.find(goal => goal.id === deletingGoalId);
     const [showCreateModal, setShowCreateModal] = useState(false);
     const [selectedGoalId, setSelectedGoalId] = useState<string | null>(null);
     const [searchQuery, setSearchQuery] = useState('');
@@ -136,6 +139,12 @@ const GoalsScreen: React.FC = () => {
         planCommandId.current = crypto.randomUUID();
     }, [activeGoal?.id, showSimulator]);
 
+    // The simulator belongs to one goal. When that goal is deleted, it closes
+    // and does not go on with another goal.
+    useEffect(() => {
+        if (showSimulator && !goals.some(goal => goal.id === selectedGoalId)) setShowSimulator(false);
+    }, [goals, selectedGoalId, showSimulator]);
+
     const commitPlan = async () => {
         if (!activeGoal || isCommitting) return;
         setIsCommitting(true);
@@ -159,6 +168,7 @@ const GoalsScreen: React.FC = () => {
         <>
 
             {fundingGoalId && goals.find(goal => goal.id === fundingGoalId) && <GoalContributionModal key={fundingGoalId} goal={goals.find(goal => goal.id === fundingGoalId)!} onClose={() => setFundingGoalId(null)} />}
+            {deletingGoal && <GoalDeleteModal key={deletingGoal.id} goal={deletingGoal} onClose={() => setDeletingGoalId(null)} />}
             {/* Header */}
             <header className="flex flex-wrap gap-4 items-center justify-between px-4 sm:px-8 py-6 z-10 border-b border-[var(--color-surface-border)] bg-white dark:bg-[#0f0a15] transition-colors duration-300">
                 <div className="flex items-center gap-4">
@@ -281,14 +291,19 @@ const GoalsScreen: React.FC = () => {
                                             </div>
 
                                             <GoalPlanSummary goal={goal} />
-                                            <div className="flex items-center justify-between pt-4 border-t border-[var(--color-surface-border)]">
+                                            <div className="flex flex-wrap items-center justify-between gap-2 pt-4 border-t border-[var(--color-surface-border)]">
                                                 <div className="flex items-center gap-2 text-[var(--color-text-muted)] text-xs">
                                                     <span className="material-symbols-outlined text-[16px]">account_balance_wallet</span>
                                                     Earmarked bank cash
                                                 </div>
-                                                <button onClick={() => setFundingGoalId(goal.id)} className="text-xs font-bold text-primary hover:text-primary-dark flex items-center gap-1 transition-colors">
-                                                    Add Funds <span className="material-symbols-outlined text-[16px]">arrow_forward</span>
-                                                </button>
+                                                <div className="flex items-center gap-4">
+                                                    <button onClick={() => setDeletingGoalId(goal.id)} aria-label={`Delete ${goal.name}`} className="text-xs font-bold text-[var(--color-text-muted)] hover:text-red-500 transition-colors">
+                                                        Delete
+                                                    </button>
+                                                    <button onClick={() => setFundingGoalId(goal.id)} className="text-xs font-bold text-primary hover:text-primary-dark flex items-center gap-1 transition-colors">
+                                                        Add Funds <span className="material-symbols-outlined text-[16px]">arrow_forward</span>
+                                                    </button>
+                                                </div>
                                             </div>
                                         </div>
                                     );
@@ -361,8 +376,8 @@ const GoalsScreen: React.FC = () => {
                                 </div>
                             </div>
 
-                            <button
-                                onClick={() => setShowSimulator(true)}
+                            <button disabled={isCommitting}
+                                onClick={() => { setSelectedGoalId(activeGoal?.id ?? null); setShowSimulator(true); }}
                                 className="p-6 rounded-2xl bg-[var(--color-background-surface)] border border-[var(--color-surface-border)] flex justify-between items-center group cursor-pointer hover:border-primary transition-all shadow-sm dark:shadow-none"
                             >
                                 <div>

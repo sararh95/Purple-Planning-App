@@ -48,7 +48,7 @@ vi.mock('react', async importOriginal => {
 });
 
 const finance = vi.hoisted(() => ({
-    budgets: [], subscriptions: [], incomeSources: [], allBNPLPlans: [] as unknown[],
+    budgets: [], subscriptions: [] as unknown[], incomeSources: [] as unknown[], allBNPLPlans: [] as unknown[],
     accounts: [] as unknown[], debts: [] as unknown[], transactions: [] as unknown[],
     logIncome: async () => ({ ok: true }), addTransaction: async () => ({ ok: true }), payBNPLInstallment: async () => ({ ok: true }),
     refreshBudgetSpend: () => undefined, isMonthLocked: () => false
@@ -114,9 +114,15 @@ function mount(props: React.ComponentProps<typeof AddExpenseModal>) {
         /** A tab in the tab bar: Expense, Debt, Subscription, Income. */
         clickTab(label: string) { find(el => el.type === 'button' && !el.props.type && text(el) === label, `${label} tab`).props.onClick(); settle(); },
         /** A tile in a picker, by the name printed on it: a debt, or a category. */
-        clickTile(name: string) { find(el => el.type === 'button' && el.props.type === 'button' && [...walk(el.props.children)].some(t => (t.type === 'p' || t.type === 'span') && text(t) === name), `${name} tile`).props.onClick(); settle(); },
+        clickTile(name: string) { find(el => el.type === 'button' && el.props.type === 'button' && [...walk(el.props.children)].some(t => ['p', 'span', 'div'].includes(t.type as string) && text(t) === name), `${name} tile`).props.onClick(); settle(); },
         typeDate(value: string) { find(el => el.type === 'input' && el.props.type === 'date', 'Date').props.onChange({ target: { value } }); settle(); },
         typeAmount(value: string) { find(el => el.type === 'input' && el.props.placeholder === '0.00', 'Amount').props.onChange({ target: { value } }); settle(); },
+        /** The list of pending installments of a pay later provider. -1 takes the choice away. */
+        pickInstallment(index: number) {
+            const list = find(el => el.type === 'select' && el.props['aria-label'] === 'BNPL installment', 'BNPL installment');
+            const values = [...walk(list.props.children)].filter(el => el.type === 'option' && el.props.value).map(el => el.props.value);
+            list.props.onChange({ target: { value: values[index] ?? '' } }); settle();
+        },
         amount() { return find(el => el.type === 'input' && el.props.placeholder === '0.00', 'Amount').props; },
         tile(name: string) { return text(find(el => el.type === 'button' && el.props.type === 'button' && [...walk(el.props.children)].some(t => t.type === 'p' && text(t) === name), `${name} tile`)); },
         selectedDebt() { return [...walk(tree)].filter(el => el.type === 'button' && el.props.style?.background).map(text); },
@@ -137,6 +143,7 @@ beforeEach(() => {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(new Date(2026, 10, 5, 12));
     finance.debts = [card()]; finance.transactions = []; finance.allBNPLPlans = []; finance.accounts = [];
+    finance.subscriptions = []; finance.incomeSources = [];
 });
 afterEach(() => vi.useRealTimers());
 
@@ -332,6 +339,48 @@ describe('H17 BL-O191: Add Expense asks only what is left in the form month', ()
         const form = open(); form.clickTab('Debt'); form.clickTile('Store Card');
         expect(form.amount().value).toBe('0'); expect(form.tile('Store Card')).toBe('Store Card$0');
         expect(form.amount().readOnly).toBe(true);
+    });
+    describe('a typed amount after another choice (BL-098)', () => {
+        const payLater = () => {
+            finance.debts = [card(), card({ id: 'later', name: 'Pay Later', type: 'bnpl', balance: 50, minPayment: 25 }), card({ id: 'later2', name: 'Other Later', type: 'bnpl', balance: 30, minPayment: 10 })];
+            finance.allBNPLPlans = [{ id: 'plan', debtId: 'later', merchant: 'Shop', status: 'active', installments: [{ id: 'i1', dueDate: '2026-11-19', amount: 25, status: 'pending' }] }];
+        };
+        it('comes back when the person leaves an installment for a card', () => {
+            payLater();
+            const form = open(); form.clickTab('Debt'); form.clickTile('Store Card'); form.typeAmount('100');
+            form.clickTile('Pay Later'); form.pickInstallment(0); expect(form.amount().value).toBe('25');
+            form.clickTile('Store Card'); expect(form.amount().value).toBe('100');
+        });
+        it('comes back when the installment is taken out of the list again', () => {
+            payLater();
+            const form = open(); form.clickTab('Debt'); form.clickTile('Store Card'); form.typeAmount('80');
+            form.clickTile('Pay Later'); form.pickInstallment(0); form.pickInstallment(-1); expect(form.amount().value).toBe('80');
+            form.clickTile('Store Card'); expect(form.amount().value).toBe('80');
+        });
+        it('gives way to the automatic amount when the person typed nothing', () => {
+            payLater();
+            const form = open(); form.clickTab('Debt'); form.clickTile('Pay Later'); form.pickInstallment(0);
+            form.clickTile('Store Card'); expect(form.amount().value).toBe('20');
+        });
+        it('does not take the installment to another provider or to a subscription', () => {
+            payLater();
+            finance.subscriptions = [{ id: 'music', name: 'Music', cost: 12, frequency: 'Monthly', category: 'Fun', renewalDate: '2026-11-20', status: 'active' }];
+            const form = open(); form.clickTab('Debt'); form.clickTile('Pay Later'); form.pickInstallment(0);
+            form.clickTile('Other Later'); expect(form.amount().value).toBe('10');
+            form.clickTile('Pay Later'); form.pickInstallment(0);
+            form.clickTab('Subscription'); form.clickTile('Music'); expect(form.amount().value).toBe('12');
+        });
+        it('stays when an income source is chosen, also in a saved income', () => {
+            finance.incomeSources = [{ id: 'job', name: 'Job', type: 'salary', expectedMonthly: 3000 }, { id: 'gig', name: 'Gig', type: 'salary', expectedMonthly: 400 }];
+            const form = mount({ onSave: vi.fn(), onCancel: vi.fn(), allowedTabs: ['income'], initialData: { type: 'income' } });
+            form.clickTile('Job'); expect(form.amount().value).toBe('3000');
+            form.clickTile('Gig'); expect(form.amount().value).toBe('400');
+            form.typeAmount('2875.40'); form.clickTile('Job'); expect(form.amount().value).toBe('2875.40');
+            form.typeAmount(''); form.clickTile('Job'); expect(form.amount().value).toBe('3000');
+            form.clickTile('Gig'); expect(form.amount().value).toBe('400');
+            const saved = mount({ transaction: { id: 'in', date: '2026-11-04', amount: 2900, type: 'income', category: 'Job', description: 'Job Payment', sourceId: 'job' } as Transaction, onSave: vi.fn(), onCancel: vi.fn() });
+            saved.clickTile('Gig'); expect(saved.amount().value).toBe('2900');
+        });
     });
     it.each([['weekly', '125'], ['bi-weekly', '75']] as const)('uses the full %s month schedule rather than one minimum', (frequency, expected) => {
         finance.debts = [card({ type: 'loan', balance: 1000, frequency, startDate: '2026-11-01' })];

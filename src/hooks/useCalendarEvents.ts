@@ -4,6 +4,7 @@ import { monthKeyOf } from '../utils/dateUtils';
 import { subscriptionPaymentStatus, type SubscriptionMatch } from '../utils/subscriptionMatching';
 import { subscriptionCostOn } from '../utils/subscriptionUtils';
 import { isDebtPayment, debtOccurrenceStatus } from '../utils/paymentStatus';
+import { budgetsBesideBills, type BudgetBill } from '../utils/budgetBills';
 
 export interface CalendarEvent {
     id: string;
@@ -250,12 +251,14 @@ export const useCalendarEvents = ({
         let totalExpected = 0;
         let totalPaid = 0;
         const breakdown: ObligationItem[] = [];
+        const bills: BudgetBill[] = [];
 
         subscriptions.forEach(s => {
             subscriptionPaymentStatus(s, transactions, currentYear, currentMonth, subscriptions).forEach(match => {
                 const amount = subscriptionCostOn(s, match.projectedDate);
                 totalExpected += amount;
                 totalPaid += match.paidAmount;
+                bills.push({ categories: [s.name, s.category], amount, paid: match.paidAmount, payments: match.payments });
                 breakdown.push({ id: `sub-${s.id}-${match.projectedDate}`, name: s.name, amount,
                     paidAmount: match.paidAmount, type: 'subscription', isPaid: match.isPaid,
                     paidOnDate: match.matchedPayment?.date, dueDate: match.projectedDate, category: s.category });
@@ -268,6 +271,12 @@ export const useCalendarEvents = ({
             if (d.type === 'bnpl') return;
 
             const occurrences = debtOccurrenceStatus(d, transactions, monthKey);
+            bills.push({
+                categories: [d.name, 'Debt Repayment', 'Debt'],
+                amount: occurrences.reduce((sum, occurrence) => sum + occurrence.amount, 0),
+                paid: occurrences.reduce((sum, occurrence) => sum + occurrence.paidAmount, 0),
+                payments: transactions.filter(row => isDebtPayment(d, row)),
+            });
             for (const occurrence of occurrences) {
                 totalExpected += occurrence.amount;
                 totalPaid += occurrence.paidAmount;
@@ -306,6 +315,10 @@ export const useCalendarEvents = ({
                 if (dueKey === monthKey || overdue || paidLate) {
                     totalExpected += inst.amount;
                     if (isPaid) totalPaid += inst.amount;
+                    bills.push({
+                        categories: [providerName, 'Debt Repayment', 'Debt'], amount: inst.amount, paid: isPaid ? inst.amount : 0,
+                        payments: transactions.filter(row => row.type === 'expense' && row.linkedPlanId === plan.id && row.linkedInstallmentId === inst.id),
+                    });
 
                     breakdown.push({
                         id: `bnpl/${plan.debtId}/${plan.id}/${inst.id}`,
@@ -321,29 +334,20 @@ export const useCalendarEvents = ({
             });
         });
 
-        // 4. Budgets
-        budgets.forEach(b => {
-            // Only count if it has a limit > 0
-            if (b.limit > 0) {
-                totalExpected += b.limit;
-                const spent = (b as any).spent || 0;
-                // For budgets, "paid" represents the amount SPENT so far relative to the goal
-                // But for "Bills/Obligations", budget usually means a committed amount.
-                // Here we track it as an obligation.
-                const paid = Math.min(spent, b.limit);
-                totalPaid += paid; // This metric tracks adherence/utilization
-
-                breakdown.push({
-                    id: b.id || `budget-${b.category}`,
-                    name: `${b.category} Budget`,
-                    amount: b.limit,
-                    paidAmount: paid,
-                    type: 'budget',
-                    isPaid: spent >= b.limit, // "Paid" means fully utilized/met? Or funded? Typically budgets are ongoing.
-                    dueDate: undefined,
-                    category: b.category
-                });
-            }
+        // 4. Budgets: only what is not already a bill above (BL-O245).
+        budgetsBesideBills(budgets.filter(b => b.limit > 0), bills, monthKey).forEach(({ budget, hasBills, amount, paid }) => {
+            totalExpected += amount;
+            totalPaid += paid;
+            breakdown.push({
+                id: budget.id || `budget-${budget.category}`,
+                name: `${budget.category} Budget${hasBills ? ' (without its bills)' : ''}`,
+                amount,
+                paidAmount: paid,
+                type: 'budget',
+                isPaid: paid >= amount,
+                dueDate: undefined,
+                category: budget.category
+            });
         });
 
         // Sort breakdown

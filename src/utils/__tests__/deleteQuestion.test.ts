@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { planDeleteQuestion, providerDeleteQuestion, debtDeleteQuestion } from '../deleteQuestion';
+import { planDeleteQuestion, providerDeleteQuestion, debtDeleteQuestion, goalDeleteQuestion } from '../deleteQuestion';
 
 /**
  * D1, `BL-O182`: a delete asks first, and says what goes and what stays
@@ -54,6 +54,16 @@ describe('D1: the delete question names what goes and what stays', () => {
             .toBe('Delete QA Amex ($20.00 credit)? Its 4 transactions stay in your history. This cannot be undone.');
         // A link whose account the browser cannot see is still named as going.
         expect(debtDeleteQuestion({ name: 'QA Loan', balance: 100 }, 0, '').message).toContain('Its linked account goes too.');
+    });
+
+    it('a goal: its plan goes, its money is free, no account and no transaction changes', () => {
+        const question = goalDeleteQuestion({ name: 'QA Trip', savedAmount: 300 });
+        expect(question.title).toBe('Delete QA Trip?');
+        expect(question.message).toBe('Delete QA Trip? Its target, date and monthly plan go with it. The $300.00 set aside for it is no longer reserved. '
+            + 'No account balance and no transaction changes. This cannot be undone.');
+        expect(question.confirmText).toBe('Delete goal');
+        expect(goalDeleteQuestion({ name: 'QA Bike', savedAmount: 0 }).message)
+            .toBe('Delete QA Bike? Its target, date and monthly plan go with it. No account balance and no transaction changes. This cannot be undone.');
     });
 
     it('a provider with a linked account says so too', () => {

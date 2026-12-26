@@ -3,6 +3,7 @@ import { Transaction, Budget, Goal, FinanceState, Account, Subscription, Debt, I
 import { useAuth } from './AuthContext';
 import { db } from '../config/firebase';
 import { collection, doc, onSnapshot, setDoc, updateDoc, deleteDoc, deleteField, query, writeBatch, getDocs, getDocsFromServer, where, collectionGroup, runTransaction } from 'firebase/firestore';
+import { deleteGoalCommand } from '../services/goalDelete';
 import { updateIncomeSourceCommand } from '../services/incomeSourceRename';
 import toast from 'react-hot-toast';
 import {
@@ -83,7 +84,7 @@ interface FinanceContextType extends FinanceState {
     addGoal: (goal: Goal) => Promise<boolean>;
     updateGoal: (id: string, updates: Partial<Goal>, expectedSavedAmount?: number, expectedMonthlyContribution?: number) => Promise<boolean>;
     contributeToGoal: (id: string, amount: number, commandId: string, monthlyIncrease?: number) => Promise<WriteResult>;
-    deleteGoal: (id: string) => void;
+    deleteGoal: (id: string, confirmedAmount: number) => Promise<boolean>;
     /** Logs the expense first; the goal balance only moves if that write landed. */
     setBudgetStrategy: (strategy: string) => Promise<boolean>;
     setBudgetActive: (active: boolean) => Promise<boolean>;
@@ -889,7 +890,8 @@ const FinanceSession: React.FC<{ children: ReactNode }> = ({ children }) => {
         return patchData('goals', id, updates);
     };
 
-    const deleteGoal = (id: string) => deleteData('goals', id);
+    const deleteGoal = async (id: string, confirmedAmount: number): Promise<boolean> => !!user
+        && commitWrite(deleteGoalCommand(db, user.uid, id, confirmedAmount), 'delete goal', true);
 
     /** Earmark existing cash. The receipt makes a retried intent apply only once. */
     const contributeToGoal = async (id: string, amount: number, commandId: string, monthlyIncrease = 0): Promise<WriteResult> => {

@@ -10,6 +10,7 @@ import toast from 'react-hot-toast';
 import { editedGoalMonthly, averageGoalContribution, goalPlan } from '../utils/goalPlan';
 import { goalProgressFill } from '../utils/goalProgress';
 import GoalContributionModal from '../components/GoalContributionModal';
+import GoalDeleteModal from '../components/GoalDeleteModal';
 import GoalPlanSummary from '../components/GoalPlanSummary';
 import { Modal } from '../components/modals/Modal';
 
@@ -32,9 +33,10 @@ interface SinkingFund {
 // --- COMPONENTS ---
 
 // 1. Create/Edit Modal
-const CreateFundModal = ({ editingFund, onSave, onCancel }: { editingFund: SinkingFund | null, onSave: (data: any) => void | Promise<void>, onCancel: () => void }) => {
+const CreateFundModal = ({ isEdit, editingFund, onSave, onCancel }: { isEdit: boolean, editingFund: SinkingFund | null, onSave: (data: any) => void | Promise<void>, onCancel: () => void }) => {
     // In flight while onSave's write is awaited — see the save button below.
     const [isSaving, setIsSaving] = useState(false);
+    const isDeleted = isEdit && !editingFund; // On another page or device, while this form is open.
     const [formData, setFormData] = useState({
         name: editingFund?.name || '',
         targetAmount: editingFund?.targetAmount || '',
@@ -71,13 +73,13 @@ const CreateFundModal = ({ editingFund, onSave, onCancel }: { editingFund: Sinki
     }, [contribution, formData.targetAmount, formData.currentAmount]);
 
     return (
-        <Modal isOpen title={editingFund ? 'Edit Goal' : 'Create New Goal'} busy={isSaving} onClose={onCancel} size="xl" header={<></>} showCloseButton={false}>
+        <Modal isOpen title={isEdit ? 'Edit Goal' : 'Create New Goal'} busy={isSaving} onClose={onCancel} size="xl" header={<></>} showCloseButton={false}>
             <div className="w-full max-w-2xl bg-[var(--color-background-surface)] rounded-3xl border border-[var(--color-surface-border)] shadow-2xl overflow-hidden flex flex-col max-h-[90vh] transition-colors">
                 {/* Modal Header */}
                 <div className="p-8 pb-6 border-b border-[var(--color-surface-border)] flex justify-between items-start bg-purple-50 dark:bg-[var(--color-background-dark)] transition-colors">
                     <div>
                         <h2 className="text-2xl font-black text-purple-950 dark:text-white tracking-tight mb-1">
-                            {editingFund ? 'Edit Goal' : 'Create New Goal'}
+                            {isEdit ? 'Edit Goal' : 'Create New Goal'}
                         </h2>
                         <p className="text-purple-900/60 dark:text-white/40 font-medium">Define your target and we'll help you get there.</p>
                     </div>
@@ -206,7 +208,8 @@ const CreateFundModal = ({ editingFund, onSave, onCancel }: { editingFund: Sinki
                 </div>
 
                 {/* Footer */}
-                <div className="p-6 border-t border-[var(--color-surface-border)] bg-purple-50 dark:bg-[var(--color-background-dark)] flex justify-end gap-3 transition-colors">
+                <div className="p-6 border-t border-[var(--color-surface-border)] bg-purple-50 dark:bg-[var(--color-background-dark)] flex flex-wrap items-center justify-end gap-3 transition-colors">
+                    {isDeleted && <p role="alert" className="flex-1 min-w-48 text-sm font-bold text-red-500">This fund was deleted. Nothing can be saved here.</p>}
                     <button disabled={isSaving} onClick={onCancel} className="px-6 py-3 rounded-xl text-purple-500 hover:text-purple-700 dark:text-white/60 dark:hover:text-white font-bold text-sm hover:bg-purple-100 dark:hover:bg-white/5 transition-colors">
                         Cancel
                     </button>
@@ -223,12 +226,12 @@ const CreateFundModal = ({ editingFund, onSave, onCancel }: { editingFund: Sinki
                                 setIsSaving(false);
                             }
                         }}
-                        disabled={isSaving}
+                        disabled={isSaving || isDeleted}
                         className="px-8 py-3 bg-purple-600 hover:bg-purple-500 text-white rounded-xl font-bold text-sm shadow-lg shadow-purple-600/20 transition-all flex items-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
                     >
                         {isSaving
                             ? <><Check size={18} /> Saving…</>
-                            : editingFund ? <><Check size={18} /> Update Goal</> : <><Plus size={18} /> Create Goal</>}
+                            : isEdit ? <><Check size={18} /> Update Goal</> : <><Plus size={18} /> Create Goal</>}
                     </button>
                 </div>
             </div>
@@ -237,7 +240,7 @@ const CreateFundModal = ({ editingFund, onSave, onCancel }: { editingFund: Sinki
 };
 
 // 2. Fund Card (Refined Visuals)
-const FundCard = React.memo(({ fund, onEdit, onContribute }: { fund: SinkingFund; onEdit: (f: SinkingFund) => void; onContribute: (id: string) => void }) => {
+const FundCard = React.memo(({ fund, onEdit, onContribute, onDelete }: { fund: SinkingFund; onEdit: (f: SinkingFund) => void; onContribute: (id: string) => void; onDelete: (id: string) => void }) => {
     const percentage = useMemo(() => fund.targetAmount == null
         ? 0
         : Math.min(100, Math.round((fund.currentAmount / fund.targetAmount) * 100)), [fund.currentAmount, fund.targetAmount]);
@@ -320,7 +323,7 @@ const FundCard = React.memo(({ fund, onEdit, onContribute }: { fund: SinkingFund
             </div>
 
             <GoalPlanSummary goal={{ targetAmount: fund.targetAmount, savedAmount: fund.currentAmount, deadline: fund.dueDate ? formatLocalDateString(fund.dueDate) : null, monthlyContribution: fund.nextContribution }} />
-            <div className="grid grid-cols-2 gap-3 mt-4 relative z-10">
+            <div className="grid grid-cols-3 gap-3 mt-4 relative z-10">
                 <button
                     onClick={() => onEdit(fund)}
                     className="py-2.5 rounded-lg bg-purple-100 dark:bg-white/5 hover:bg-purple-200 dark:hover:bg-white/10 text-purple-700 dark:text-white text-xs font-bold transition-all border border-transparent"
@@ -332,6 +335,13 @@ const FundCard = React.memo(({ fund, onEdit, onContribute }: { fund: SinkingFund
                     className="py-2.5 rounded-lg bg-transparent border border-purple-200 dark:border-purple-500/30 hover:bg-purple-50 dark:hover:bg-purple-500/10 text-purple-500 hover:text-purple-600 dark:text-purple-400 dark:hover:text-purple-300 text-xs font-bold transition-all"
                 >
                     Add Funds
+                </button>
+                <button
+                    onClick={() => onDelete(fund.id)}
+                    aria-label={`Delete ${fund.name}`}
+                    className="py-2.5 rounded-lg bg-transparent hover:bg-red-50 dark:hover:bg-red-500/10 text-[var(--color-text-muted)] hover:text-red-500 text-xs font-bold transition-all"
+                >
+                    Delete
                 </button>
             </div>
         </div>
@@ -363,6 +373,8 @@ const SinkingFundsScreen: React.FC = () => {
 
     const createGoalId = useRef(crypto.randomUUID());
     const [fundingGoalId, setFundingGoalId] = useState<string | null>(null);
+    const [deletingGoalId, setDeletingGoalId] = useState<string | null>(null);
+    const deletingGoal = goals.find(goal => goal.id === deletingGoalId);
     const [editingId, setEditingId] = useState<string | null>(null);
     const [isCreating, setIsCreating] = useState(false);
     const [searchQuery, setSearchQuery] = useState('');
@@ -557,7 +569,7 @@ const SinkingFundsScreen: React.FC = () => {
                         {/* Fund Grid */}
                         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 animate-in slide-in-from-bottom-4 duration-500">
                             {filteredAndSortedFunds.map(fund => (
-                                <FundCard key={fund.id} fund={fund} onEdit={handleEditStart} onContribute={setFundingGoalId} />
+                                <FundCard key={fund.id} fund={fund} onEdit={handleEditStart} onContribute={setFundingGoalId} onDelete={setDeletingGoalId} />
                             ))}
 
                             {filteredAndSortedFunds.length === 0 && (
@@ -575,10 +587,12 @@ const SinkingFundsScreen: React.FC = () => {
                 </div>
             </main>
 
+            {deletingGoal && <GoalDeleteModal key={deletingGoal.id} goal={deletingGoal} onClose={() => setDeletingGoalId(null)} />}
             {fundingGoalId && goals.find(goal => goal.id === fundingGoalId) && <GoalContributionModal key={fundingGoalId} goal={goals.find(goal => goal.id === fundingGoalId)!} onClose={() => setFundingGoalId(null)} />}
             {/* MODAL OVERLAY */}
             {isCreating && (
                 <CreateFundModal
+                    isEdit={editingId !== null}
                     editingFund={editingFund}
                     onSave={handleSave}
                     onCancel={handleCancelEdit}

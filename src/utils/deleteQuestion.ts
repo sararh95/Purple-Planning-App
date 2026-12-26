@@ -1,4 +1,4 @@
-import type { BNPLPlan, Debt } from '../types';
+import type { BNPLPlan, Debt, Goal } from '../types';
 import { formatCurrency } from './currency';
 
 /**
@@ -41,6 +41,16 @@ export function providerDeleteQuestion(providerName: string, planNames: string[]
         title: `Delete ${providerName}?`,
         message: `${plans}${linkedLine(linkedAccountName)} ${staysLine(payments, 'payment')} ${FINAL}`,
         confirmText: 'Delete provider'
+    };
+}
+
+/** A goal only marks cash that is already in an account, so no balance and no transaction goes with it. */
+export function goalDeleteQuestion(goal: Pick<Goal, 'name' | 'savedAmount'>): DeleteQuestion {
+    const reserved = (goal.savedAmount || 0) > 0 ? ` The ${formatCurrency(goal.savedAmount)} set aside for it is no longer reserved.` : '';
+    return {
+        title: `Delete ${goal.name}?`,
+        message: `Delete ${goal.name}? Its target, date and monthly plan go with it.${reserved} No account balance and no transaction changes. ${FINAL}`,
+        confirmText: 'Delete goal'
     };
 }
 

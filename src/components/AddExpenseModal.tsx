@@ -50,6 +50,7 @@ export const AddExpenseModal: React.FC<AddExpenseModalProps> = ({ onSave, onCanc
 
     const [amount, setAmount] = useState(transaction?.amount.toString() || '');
     const [amountIsManual, setAmountIsManual] = useState(!!transaction);
+    const typedAmount = useRef(''); // An installment locks the box to its own amount; the typed one comes back after it.
     const [description, setDescription] = useState(transaction?.description || '');
     const [date, setDate] = useState(transaction?.date || getTodayLocalDateString());
     const [category, setCategory] = useState(transaction?.category || 'General');
@@ -282,8 +283,17 @@ export const AddExpenseModal: React.FC<AddExpenseModalProps> = ({ onSave, onCanc
         }
     };
 
-    const handleDebtSelect = (debt: Debt) => {
+    /** The amount of a chosen installment belongs to that installment only. Returns what the box holds now. */
+    const leaveInstallment = () => {
+        if (!bnplSelection) return amount;
+        const own = amountIsManual ? typedAmount.current : '';
         setBnplSelection('');
+        setAmount(own);
+        return own;
+    };
+
+    const handleDebtSelect = (debt: Debt) => {
+        const amount = leaveInstallment();
         setSelectedDebtId(debt.id);
         if (sourceDebtId === debt.id) { // BL-O148
             setPaymentSource(null);
@@ -330,16 +340,19 @@ export const AddExpenseModal: React.FC<AddExpenseModalProps> = ({ onSave, onCanc
         setSelectedBudget(null);
         setSelectedDebtId(null);
         setSelectedSubscription(null);
+        // A typed or saved amount belongs to the person; the expected amount is only a start.
+        if (!amountIsManual || !amount) {
+            setAmount(source.expectedMonthly > 0 ? source.expectedMonthly.toString() : '');
+            setAmountIsManual(false);
+        }
 
         if (source.type === 'reimbursement') {
             setCategory('');
-            setAmount(source.expectedMonthly > 0 ? source.expectedMonthly.toString() : '');
             setDescription(`${source.name} Reimbursement`);
             toast('Select the category to reimburse', { icon: '👇' });
         } else {
             // Standard Income (Salary/Windfall)
             setCategory(source.name);
-            setAmount(source.expectedMonthly > 0 ? source.expectedMonthly.toString() : '');
             setDescription(`${source.name} Payment`);
         }
     };
@@ -349,6 +362,7 @@ export const AddExpenseModal: React.FC<AddExpenseModalProps> = ({ onSave, onCanc
         // changes tab. A click on the tab already open is not a change, and it
         // used to clear the chosen debt, so an edited payment lost its link.
         if (type === expenseType) return;
+        leaveInstallment();
         setExpenseType(type);
         incomeSourceChanged.current = true;
         setSelectedBudget(null);
@@ -612,7 +626,7 @@ export const AddExpenseModal: React.FC<AddExpenseModalProps> = ({ onSave, onCanc
                                 step="0.01"
                                 value={amount}
                                 readOnly={!!transaction?.linkedInstallmentId || !!transaction?.isPlanRefund || selectedDebt?.type === 'bnpl'}
-                                onChange={(e) => { setAmountIsManual(true); setAmount(e.target.value); }}
+                                onChange={(e) => { setAmountIsManual(true); typedAmount.current = e.target.value; setAmount(e.target.value); }}
                                 placeholder="0.00"
                                 className={`w-full pl-10 pr-4 py-3.5 rounded-xl bg-gray-50 dark:bg-white/5 border border-gray-200 dark:border-white/10 text-gray-900 dark:text-white text-lg font-bold placeholder-gray-400 dark:placeholder-purple-300/30 focus:outline-none focus:ring-2 focus:border-transparent transition-all ${expenseType === 'income' ? 'focus:ring-emerald-500' : 'focus:ring-purple-500'
                                     }`}
@@ -771,6 +785,7 @@ export const AddExpenseModal: React.FC<AddExpenseModalProps> = ({ onSave, onCanc
                             {selectedDebt?.type === 'bnpl' && !transaction && (
                                 <label className="block mt-4 text-sm font-bold">BNPL installment
                                     <select aria-label="BNPL installment" value={bnplSelection} onChange={event => {
+                                        if (!event.target.value) { leaveInstallment(); return; }
                                         setBnplSelection(event.target.value);
                                         const option = bnplOptions.find(row => row.key === event.target.value);
                                         if (option) { setAmount(String(option.installment.amount)); setInterestAmount('0'); setDescription(`BNPL Payment: ${option.plan.merchant}`); }

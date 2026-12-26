@@ -63,6 +63,8 @@ const MonthEndWizard: React.FC<MonthEndWizardProps> = ({ month, onClose }) => {
         missingMoney: boolean;
     }>({ action: null, missingMoney: false });
     const [targetSinkingFundId, setTargetSinkingFundId] = useState<string | null>(null);
+    /** A fund that was deleted counts as not chosen. */
+    const targetFundId = sinkingFunds.some(fund => fund.id === targetSinkingFundId) ? targetSinkingFundId : null;
     const [adjustmentInput, setAdjustmentInput] = useState<string | number | null>(null);
     const [isEditingVariance, setIsEditingVariance] = useState(false);
     const [closeProblem, setCloseProblem] = useState<string | null>(null);
@@ -268,7 +270,7 @@ const MonthEndWizard: React.FC<MonthEndWizardProps> = ({ month, onClose }) => {
             surplus: effectiveVariance,
             adjustedSurplus: adjustedVariance !== null ? adjustedVariance : undefined,
             selectedAction: selectedVarianceAction || 'rollover',
-            targetGoalId: targetSinkingFundId || undefined,
+            targetGoalId: targetFundId || undefined,
             notes: 'Draft saved via Wizard'
         };
 
@@ -392,17 +394,17 @@ const MonthEndWizard: React.FC<MonthEndWizardProps> = ({ month, onClose }) => {
             return;
         }
         const carry = carryFor({ variance, adjusted: adjustedVariance, action: selectedVarianceAction, missingMoney: isPhantomSurplus });
-        const problem = closeChoiceProblem({ action: selectedVarianceAction, targetGoalId: targetSinkingFundId, carry });
+        const problem = closeChoiceProblem({ action: selectedVarianceAction, targetGoalId: targetFundId, carry });
         setCloseProblem(problem);
         if (problem || !selectedVarianceAction) return;
         const closure: MonthlyClosure = {
             id: closureId, isClosed: true, status: 'finalized', dateClosed: new Date().toISOString(),
             totalSpend, totalLimit, surplus: carry,
             adjustedSurplus: adjustedVariance ?? undefined, selectedAction: selectedVarianceAction,
-            targetGoalId: selectedVarianceAction === 'sinking_fund' ? targetSinkingFundId || undefined : undefined,
+            targetGoalId: selectedVarianceAction === 'sinking_fund' ? targetFundId || undefined : undefined,
             notes: 'Closed via Wizard; carry is a budget allowance and goal funding earmarks existing cash.'
         };
-        const intent = JSON.stringify([closureId, closure.surplus, selectedVarianceAction, targetSinkingFundId, totalSpend, totalLimit]);
+        const intent = JSON.stringify([closureId, closure.surplus, selectedVarianceAction, targetFundId, totalSpend, totalLimit]);
         if (closeCommand.current.intent !== intent) closeCommand.current = { intent, id: crypto.randomUUID() };
         setIsSaving(true);
         try {
@@ -1029,7 +1031,7 @@ const MonthEndWizard: React.FC<MonthEndWizardProps> = ({ month, onClose }) => {
                                             <div className="ml-14 p-3 bg-[var(--color-background-surface)] rounded-lg border border-[var(--color-surface-border)] animate-in fade-in slide-in-from-top-2">
                                                 <label className="block text-xs font-bold text-[var(--color-text-muted)] uppercase mb-2">Select Goal</label>
                                                 <select
-                                                    value={targetSinkingFundId || ''}
+                                                    value={targetFundId || ''}
                                                     onChange={(e) => setTargetSinkingFundId(e.target.value)}
                                                     className="w-full p-2 rounded-md border border-[var(--color-surface-border)] bg-[var(--color-background-main)] text-sm outline-none focus:border-purple-500"
                                                 >
