@@ -125,7 +125,7 @@ const MonthlyObligationsCard: React.FC<MonthlyObligationsCardProps> = ({ stats, 
                         <div className="p-4 border-b border-[var(--color-surface-border)] flex justify-between items-center shrink-0">
                             <div>
                                 <h3 className="font-bold text-lg text-[var(--color-text-main)]">Obligations Breakdown</h3>
-                                <p className="text-xs text-[var(--color-text-muted)]">Includes all monthly bills, subscriptions, and budgets.</p>
+                                <p className="text-xs text-[var(--color-text-muted)]">Includes all monthly bills, subscriptions, and budgets. A bill inside a budget counts once.</p>
                             </div>
                             <button
                                 onClick={(e) => { e.stopPropagation(); setIsModalOpen(false); }}
