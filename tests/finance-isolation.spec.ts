@@ -3,6 +3,11 @@ import type { Account, Transaction } from '../src/types';
 import { chargeContribution } from '../functions/src/transactionContributions';
 
 const collections = ['transactions', 'goals', 'budgets', 'accounts', 'subscriptions', 'debts', 'incomeSources', 'sinkingFunds', 'loanAllocations', 'monthlyClosures', 'settings/preferences', 'bnpl_plans', 'deletedCards'];
+// A typed balance asks the server if a payment is still being counted (BL-O448). Here never.
+// This runs before each test, so a test that needs other server answers sets its own route, and that one wins.
+test.beforeEach(async ({ page }) => {
+    await page.route('**/node_modules/.vite/deps/firebase_functions.js*', route => route.fulfill({ contentType: 'application/javascript', body: 'export const httpsCallable = () => async () => ({ data: { saved: 0, deleted: 0 } });' }));
+});
 async function openHarness(page: Page, mode = '') {
     // Replace only external boundaries. The provider, its effects, forms and
     // validation run unchanged in a real browser. No Firebase connection exists.

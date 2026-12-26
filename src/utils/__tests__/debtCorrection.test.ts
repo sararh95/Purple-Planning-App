@@ -132,6 +132,17 @@ describe('editDebtCommand (B2 review, BL-O142)', () => {
         expect(store.docs.has('users/u1/debtCorrectionCommands/cmd-a')).toBe(false);
     });
 
+    it('waits for payments after its own checks, and writes nothing when that wait is refused (BL-O448)', async () => {
+        store.docs.set(loanPath, stored());
+        const wait = vi.fn(async () => { throw new Error('A payment is still being counted.'); });
+        const save = (rate: number) => editDebtCommand(db, 'u1', stored() as Debt, formEdit({ name: 'Grad Loan Navient', rate }), { balance: 9500, commandId: 'cmd-w' }, '2026-11-05', wait);
+        await expect(save(101)).rejects.toThrow('Interest rate must be between 0-100');
+        expect(wait).not.toHaveBeenCalled();
+        await expect(save(5)).rejects.toThrow('A payment is still being counted.');
+        expect(store.docs.get(loanPath)).toEqual(stored());
+        expect(auditRows()).toEqual([]);
+    });
+
     it('never writes lastInterestDate, even when the browser\'s copy is older than the stored one', async () => {
         // Offline since yesterday. Another device's ticker has since moved the date to today.
         store.docs.set(loanPath, stored());

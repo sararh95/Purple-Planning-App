@@ -37,6 +37,7 @@ export { reconcileAccountMirrors } from "./accountMirrorRepair";
 
 // ── Cascade triggers ─────────────────────────────────────────────────────────
 export { onTransactionWrite } from "./triggers";
+export { waitingPayments } from "./waitingPayments"; // Read-only: a typed balance waits for it (BL-O448).
 export { onBNPLPlanWrite, refreshBnplMinimumsDaily } from "./triggers/bnplTriggers";
 
 // ── Deliberately DELETED (do not re-add) ─────────────────────────────────────
