@@ -2,7 +2,8 @@ import React, { createContext, useContext, useEffect, useState, useCallback, use
 import { Transaction, Budget, Goal, FinanceState, Account, Subscription, Debt, IncomeSource, SinkingFund, Invoice, BNPLPlan, LoanAllocation, Snapshot, MonthlyClosure } from '../types';
 import { useAuth } from './AuthContext';
 import { db } from '../config/firebase';
-import { collection, doc, onSnapshot, setDoc, updateDoc, deleteDoc, deleteField, query, writeBatch, getDocs, getDocsFromServer, where, collectionGroup, runTransaction } from 'firebase/firestore';
+import { collection, doc, onSnapshot, setDoc, updateDoc, deleteDoc, deleteField, query, writeBatch, getDocs, getDocsFromServer, where, collectionGroup } from 'firebase/firestore';
+import { readyForTypedBalance, runTransaction } from '../services/typedBalance';
 import { deleteGoalCommand } from '../services/goalDelete';
 import { updateIncomeSourceCommand } from '../services/incomeSourceRename';
 import toast from 'react-hot-toast';
@@ -934,10 +935,14 @@ const FinanceSession: React.FC<{ children: ReactNode }> = ({ children }) => {
     };
     const saveMonthDraft = (closure: MonthlyClosure): Promise<boolean> => user
         ? commitWrite(saveMonthDraftCommand(db, user.uid, closure), 'save month draft', true) : Promise.resolve(false);
+    /** Nothing to wait for when the person did not change the number. */
+    const typedBalanceReady = (kind: 'debts' | 'accounts', id: string, typed: number | undefined, loaded: number | undefined): Promise<void> =>
+        typed === undefined || (loaded !== undefined && Math.round(typed * 100) === Math.round(loaded * 100)) ? Promise.resolve() : readyForTypedBalance(db, kind, id);
     const correctDebtBalance = (id: string, balance: number, expectedBalance: number, commandId: string): Promise<boolean> => user
-        ? commitWrite(correctDebtBalanceCommand(db, user.uid, id, balance, expectedBalance, commandId, getTodayLocalDateString()), 'correct balance', true) : Promise.resolve(false);
+        ? commitWrite(typedBalanceReady('debts', id, balance, expectedBalance).then(() => correctDebtBalanceCommand(db, user.uid, id, balance, expectedBalance, commandId, getTodayLocalDateString())), 'correct balance', true) : Promise.resolve(false);
     const editDebt = (loaded: Debt, edit: DebtDetailsEdit, correction: { balance: number; commandId: string } | null): Promise<boolean> => user
-        ? commitWrite(editDebtCommand(db, user.uid, loaded, edit, correction, getTodayLocalDateString()), 'edit debt', true) : Promise.resolve(false);
+        ? commitWrite(editDebtCommand(db, user.uid, loaded, edit, correction, getTodayLocalDateString(),
+            () => typedBalanceReady('debts', loaded.id, correction?.balance, loaded.balance)), 'edit debt', true) : Promise.resolve(false);
     const saveDebtPlan = async (plan: NonNullable<UserSettings['payoffPlan']>): Promise<boolean> => {
         if (!user || !['snowball', 'avalanche', 'hybrid'].includes(plan.strategy)
             || ![plan.extraPayment, plan.oneTimePayment].every(value => Number.isFinite(value) && value >= 0)) return false;
@@ -985,7 +990,8 @@ const FinanceSession: React.FC<{ children: ReactNode }> = ({ children }) => {
     const updateAccount = async (id: string, updates: Partial<Account>, expectedBalance?: number): Promise<boolean> => {
         if (!user) return false;
         if (updates.balance !== undefined) {
-            return commitWrite(editAccountBalanceCommand(db, user.uid, id, updates, expectedBalance), 'update account', true);
+            return commitWrite(typedBalanceReady('accounts', id, updates.balance, expectedBalance)
+                .then(() => editAccountBalanceCommand(db, user.uid, id, updates, expectedBalance)), 'update account', true);
         }
 
         if (!accounts.some(a => a.id === id)) {

@@ -11,6 +11,7 @@ const { onTransactionWrite } = require('../lib/triggers');
 const { onBNPLPlanWrite } = require('../lib/triggers/bnplTriggers');
 const { reconcileBudgetsForUser } = require('../lib/budgets');
 const { clearMyData } = require('../lib/account');
+const { findWaitingPayments, waitingPayments } = require('../lib/waitingPayments');
 const { clearFixtureUser } = require('./emulator-fixtures.cjs');
 const hub = `http://${process.env.FIREBASE_EMULATOR_HUB}`;
 async function toggle(action) {
@@ -507,4 +508,74 @@ for (const type of ['credit_card', 'loan']) for (const reverse of [false, true])
     assert.deepEqual(await f.balances(), [20, 970, 30]);
     await onTransactionWrite.run(await f.write(null, second));
     assert.deepEqual(await f.balances(), [50, 1000, 0]);
+});
+
+// BL-O448: a typed balance waits until no payment can still change it.
+const waitingFor = (f, kind = 'debts', id = 'debt', now) => findWaitingPayments(db, f.uid, kind, id, now);
+const none = { saved: 0, deleted: 0 };
+
+test('a new, a changed and a deleted payment wait until they are counted', async () => {
+    const f = await fixture('waiting');
+    assert.deepEqual(await waitingFor(f), none);
+    for (const [row, expected] of [[f.row, { saved: 1, deleted: 0 }], [{ ...f.row, amount: 150 }, { saved: 1, deleted: 0 }], [null, { saved: 0, deleted: 1 }]]) {
+        const event = await f.write(row);
+        assert.deepEqual([await waitingFor(f), await waitingFor(f, 'accounts', 'cash')], [expected, expected]);
+        await onTransactionWrite.run(event);
+        assert.deepEqual([await waitingFor(f), await waitingFor(f, 'accounts', 'cash')], [none, none]);
+    }
+    assert.deepEqual(await f.balances(), [500, 1000, 0]);
+});
+
+test('a waiting payment holds only the balances that it can change', async () => {
+    const f = await fixture('waiting-other');
+    await f.root.collection('debts').doc('other').set({ name: 'Other', type: 'loan', balance: 50 });
+    await f.root.collection('accounts').doc('savings').set({ name: 'Savings', type: 'savings', balance: 50 });
+    await f.write(f.row);
+    assert.deepEqual([await waitingFor(f, 'debts', 'other'), await waitingFor(f, 'accounts', 'savings')], [none, none]);
+    const other = await fixture('waiting-user');
+    assert.deepEqual(await waitingFor(other), none);
+});
+
+test('a charge on a card, a linked account and a payment that moved away wait too', async () => {
+    const f = await fixture('waiting-links');
+    await f.root.collection('accounts').doc('mirror').set({ name: 'Card account', type: 'credit_card', balance: -500 });
+    await f.debt.update({ linkedAccountId: 'mirror' });
+    await f.root.collection('debts').doc('other').set({ name: 'Other', type: 'loan', balance: 500 });
+    const charge = await f.write({ amount: 20, type: 'expense', category: 'Food', date: '2026-09-01', description: 'Charge', sourceDebtId: 'debt' }, f.root.collection('transactions').doc('charge'));
+    assert.deepEqual(await waitingFor(f), { saved: 1, deleted: 0 });
+    await onTransactionWrite.run(charge);
+    const paid = await f.write(f.row);
+    assert.deepEqual(await waitingFor(f, 'accounts', 'mirror'), { saved: 1, deleted: 0 });
+    await onTransactionWrite.run(paid);
+    const fromMirror = await f.write({ amount: 5, type: 'expense', category: 'Food', date: '2026-09-01', description: 'From account', sourceAccountId: 'mirror' }, f.root.collection('transactions').doc('mirrored'));
+    assert.deepEqual(await waitingFor(f), { saved: 1, deleted: 0 });
+    await onTransactionWrite.run(fromMirror);
+    assert.deepEqual([await waitingFor(f), await waitingFor(f, 'accounts', 'mirror')], [none, none]);
+    const moved = await f.write({ ...f.row, linkedDebtId: 'other' });
+    assert.deepEqual([await waitingFor(f), await waitingFor(f, 'debts', 'other')], [{ saved: 1, deleted: 0 }, { saved: 1, deleted: 0 }]);
+    await onTransactionWrite.run(moved);
+    assert.deepEqual([await waitingFor(f), await waitingFor(f, 'debts', 'other')], [none, none]);
+});
+
+test('a text change does not wait, and a payment that was never counted holds a balance for 15 minutes only', async () => {
+    const f = await fixture('waiting-old');
+    await onTransactionWrite.run(await f.write(f.row));
+    await f.write({ ...f.row, description: 'New words' });
+    assert.deepEqual(await waitingFor(f), none);
+    await f.write({ ...f.row, amount: 150 });
+    const saved = (await f.tx.get()).updateTime.toMillis();
+    assert.deepEqual(await waitingFor(f, 'debts', 'debt', saved + 14 * 60000), { saved: 1, deleted: 0 });
+    assert.deepEqual(await waitingFor(f, 'debts', 'debt', saved + 15 * 60000), none);
+});
+
+test('waitingPayments answers only the signed-in person, for a debt or an account, and writes nothing', async () => {
+    const f = await fixture('waiting-call'); await f.write(f.row);
+    const auth = { uid: f.uid };
+    await assert.rejects(waitingPayments.run({ data: { kind: 'debts', id: 'debt' } }), { code: 'unauthenticated' });
+    for (const data of [undefined, {}, { kind: 'goals', id: 'debt' }, { kind: 'debts', id: '' }, { kind: 'debts', id: 'a/b' }, { kind: 'debts', id: 7 }]) {
+        await assert.rejects(waitingPayments.run({ auth, data }), { code: 'invalid-argument' });
+    }
+    assert.deepEqual(await waitingPayments.run({ auth, data: { kind: 'debts', id: 'debt' } }), { saved: 1, deleted: 0 });
+    assert.deepEqual(await f.balances(), [500, 1000, 0]);
+    assert.equal((await f.root.collection('_paymentState').get()).size, 0);
 });

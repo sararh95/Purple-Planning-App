@@ -18,6 +18,7 @@ const fixture = vi.hoisted(() => ({
     writes: vi.fn(),
     transactions: vi.fn(),
     error: vi.fn(),
+    asked: vi.fn(),
 }));
 
 // Run the real provider with a client snapshot and a separate stored record.
@@ -34,7 +35,11 @@ vi.mock('react', async original => {
         useEffect: (effect: () => void) => { fixture.effects.push(effect); },
     };
 });
-vi.mock('../../config/firebase', () => ({ db: {} }));
+vi.mock('../../config/firebase', () => ({ db: {}, functions: {} }));
+vi.mock('firebase/functions', () => ({ httpsCallable: (_functions: unknown, name: string) => async (data: unknown) => {
+    fixture.asked(name, data);
+    return { data: { saved: 0, deleted: 0 } };
+} }));
 vi.mock('../../context/AuthContext', () => ({ useAuth: () => ({ user: { uid: 'alice' } }) }));
 vi.mock('react-hot-toast', () => ({ default: { error: fixture.error } }));
 vi.mock('firebase/firestore', async original => {
@@ -55,6 +60,7 @@ vi.mock('firebase/firestore', async original => {
             if (target.path === 'users/alice/accounts') fixture.receiveAccounts = next;
             return () => {};
         },
+        waitForPendingWrites: async () => undefined,
         updateDoc: async (target: DocumentRef, fields: Partial<Account>) => update(target, fields),
         runTransaction: async (_db: unknown, command: (transaction: unknown) => Promise<void>) => {
             fixture.transactions();
@@ -116,6 +122,14 @@ describe('account edit balance transaction', () => {
         expect(fixture.docs.get(accountPath)).toEqual({ ...loaded, balance: 900 });
         expect(fixture.writes).toHaveBeenCalledExactlyOnceWith(accountPath, { balance: 900 });
         expect(fixture.transactions).toHaveBeenCalledOnce();
+        expect(fixture.asked, 'BL-O448: a typed balance asks for waiting payments first').toHaveBeenCalledExactlyOnceWith('waitingPayments', { kind: 'accounts', id: 'checking' });
+    });
+
+    it('does not wait for payments when the number did not change', async () => {
+        fixture.docs.set(accountPath, loaded);
+        expect(await saveBalance(1000, { name: 'Renamed' })).toBe(true);
+        expect(fixture.docs.get(accountPath)).toEqual({ ...loaded, name: 'Renamed' });
+        expect(fixture.asked).not.toHaveBeenCalled();
     });
 
     it('refuses a changed stored balance without writing any fields', async () => {

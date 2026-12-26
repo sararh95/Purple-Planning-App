@@ -14,7 +14,8 @@ test('wizard balance correction refuses stale balances and commits one audit wit
     await page.locator('input[type=number]').fill('-50');
     await data.set('debts/card', { ...card, balance: 125, rate: 7 });
     await page.getByRole('button', { name: 'check', exact: true }).click();
-    await expect(page.getByText(/balance changed/i)).toBeVisible();
+    // The first server question of a test run starts the server program (BL-O448), so this answer can take some seconds.
+    await expect(page.getByText(/balance changed/i)).toBeVisible({ timeout: 20000 });
     expect((await data.get('debts/card')).balance).toBe(125);
     expect(await data.list('transactions')).toHaveLength(0);
     await page.getByRole('button', { name: 'Cancel balance correction', exact: true }).click();
@@ -22,7 +23,7 @@ test('wizard balance correction refuses stale balances and commits one audit wit
     await page.locator('input[type=number]').fill('-50');
     await data.blockTransactionWrites(true);
     await page.getByRole('button', { name: 'check', exact: true }).click();
-    await expect(page.getByRole('button', { name: 'check', exact: true })).toBeEnabled();
+    await expect(page.getByRole('button', { name: 'check', exact: true })).toBeEnabled({ timeout: 20000 });
     expect((await data.get('debts/card')).balance).toBe(125);
     expect(await data.list('transactions')).toHaveLength(0);
     await data.blockTransactionWrites(false);

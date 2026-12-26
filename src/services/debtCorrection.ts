@@ -62,9 +62,12 @@ export type DebtDetailsEdit = Omit<Partial<Debt>, 'id' | 'balance' | 'studentLoa
  * `lastInterestDate` above all, stays as stored, however old the browser's copy
  * is. A changed balance goes last, through the checked correction. If that
  * refuses, only details were saved, and details move no money.
+ *
+ * `beforeSave` runs between the checks and the first write (BL-O448): a typed
+ * balance waits there, so a wrong date is refused at once and not after a wait.
  */
 export async function editDebtCommand(db: Firestore, uid: string, loaded: Debt, edit: DebtDetailsEdit,
-    correction: { balance: number; commandId: string } | null, date: string) {
+    correction: { balance: number; commandId: string } | null, date: string, beforeSave: () => Promise<void> = async () => undefined) {
     const { studentLoanDetails: loan, creditLimit, startDate, ...fields } = edit;
     const changes = Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined));
     if (creditLimit != null && creditLimit !== loaded.creditLimit) changes.creditLimit = creditLimit;
@@ -83,6 +86,7 @@ export async function editDebtCommand(db: Firestore, uid: string, loaded: Debt, 
     if (correction && !Number.isFinite(correction.balance)) throw new Error('Enter a valid balance.');
     const checked = debtSchema.safeParse(intended);
     if (!checked.success) throw new Error(`Invalid update data: ${checked.error.issues[0]?.message ?? 'Check the entered values'}`);
+    await beforeSave();
     const update: Record<string, unknown> = JSON.parse(JSON.stringify(changes));
     if (creditLimit === null) update.creditLimit = deleteField();
     if (startDate === null) update.startDate = deleteField();
