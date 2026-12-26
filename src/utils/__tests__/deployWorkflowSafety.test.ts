@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { expect, it } from 'vitest';
 
 const modes = ['check', 'export', 'baseline-dry-run', 'baseline-apply', 'deploy', 'shapes-count', 'orphans-dry-run'];
-const targets = ['everything', 'functions-only', 'hosting-only', 'rules-and-indexes-only'];
+const targets = ['everything', 'functions-only', 'hosting-only', 'rules-and-indexes-only', 'waiting-payments-only'];
 const refs = ['refs/heads/main', 'refs/heads/other', 'refs/tags/main'];
 const confirmations = ['', 'deploy', 'baseline', 'DEPLOY', 'BASELINE', ' deploy', 'baseline ', 'deploy\n'];
 const contactGuard = 'Refuse a hosting deploy without a contact email';
@@ -294,6 +294,27 @@ it('deploys Storage rules only with Firestore rules and indexes', () => {
     const storageSteps = deploySteps.filter(step =>
         /\bfirebase deploy --only (?:[^,\s]+,)*storage(?=,|\s|$)/.test(script(step)));
     expect(storageSteps).toEqual([rulesStep]);
+});
+
+it('can deploy waitingPayments alone, so that the payment trigger is not touched (BL-101)', () => {
+    const offered = deploy.match(/^ {6}targets:\n(?: {8}.*\n)*? {8}options:\n((?: {10}- .*\n)+)/m)?.[1];
+    expect(offered?.match(/[\w-]+(?=\n)/g)).toEqual(targets);
+    const oneFunction = named('Deploy only waitingPayments');
+    expect(oneFunction.match(/^ {8}if: (.+)$/m)?.[1]).toBe("inputs.mode == 'deploy' && (inputs.targets == 'waiting-payments-only')");
+    // Exact: one function by name, and no --force.
+    expect(script(oneFunction)).toBe('firebase deploy --only functions:waitingPayments --project purple-planning --non-interactive');
+    expect(indexOf('Deploy only waitingPayments')).toBeGreaterThan(indexOf(backup));
+    // Firebase selects by name, so exactly one export may have this name.
+    const exported = readFileSync(new URL('../../../functions/src/index.ts', import.meta.url), 'utf8');
+    expect(exported.match(/^export \{[^}]*\bwaitingPayments\b[^}]*\}/gm)).toHaveLength(1);
+    // Every step that changes production has its exact targets, so this target reaches one of them only.
+    const publishes = deploySteps.filter(step => /\bfirebase deploy\b/.test(script(step)));
+    expect(publishes.map(step => step.match(/^ {8}if: (.+)$/m)?.[1])).toEqual([
+        "inputs.mode == 'deploy' && (inputs.targets == 'everything' || inputs.targets == 'rules-and-indexes-only')",
+        functionCondition,
+        "inputs.mode == 'deploy' && (inputs.targets == 'waiting-payments-only')",
+        contactCondition,
+    ]);
 });
 
 // Every mode, target and ref still exercises all eight confirmations. One

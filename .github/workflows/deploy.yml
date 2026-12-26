@@ -45,6 +45,7 @@ on:
           - functions-only
           - hosting-only
           - rules-and-indexes-only
+          - waiting-payments-only
       confirm:
         description: "mode=deploy: type exactly deploy. mode=baseline-apply: type exactly baseline."
         type: string
@@ -398,6 +399,14 @@ jobs:
         # other thing --force does, deleting live functions missing from the
         # code, is ruled out by the step above (BL-O137).
         run: firebase deploy --only functions --project purple-planning --non-interactive --force
+
+      - name: Deploy only waitingPayments
+        # A functions deploy updates every function again, also the payment
+        # trigger. This target selects one read-only callable by name. Firebase
+        # then leaves every other function alone, so the baseline check and the
+        # deletion check are not needed. Do not add --force here (BL-101).
+        if: inputs.mode == 'deploy' && (inputs.targets == 'waiting-payments-only')
+        run: firebase deploy --only functions:waitingPayments --project purple-planning --non-interactive
 
       - name: Build and deploy hosting
         # Hosting last: the frontend calls the callables and must not go live
