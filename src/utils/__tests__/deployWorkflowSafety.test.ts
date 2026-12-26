@@ -298,12 +298,15 @@ it('deploys Storage rules only with Firestore rules and indexes', () => {
 
 it('can deploy waitingPayments alone, so that the payment trigger is not touched (BL-101)', () => {
     const offered = deploy.match(/^ {6}targets:\n(?: {8}.*\n)*? {8}options:\n((?: {10}- .*\n)+)/m)?.[1];
-    expect(offered?.match(/[\w-]+(?=\n)/g)).toEqual(targets);
+    expect(offered?.trimEnd().split('\n')).toEqual(targets.map(target => `          - ${target}`));
     const oneFunction = named('Deploy only waitingPayments');
     expect(oneFunction.match(/^ {8}if: (.+)$/m)?.[1]).toBe("inputs.mode == 'deploy' && (inputs.targets == 'waiting-payments-only')");
     // Exact: one function by name, and no --force.
     expect(script(oneFunction)).toBe('firebase deploy --only functions:waitingPayments --project purple-planning --non-interactive');
     expect(indexOf('Deploy only waitingPayments')).toBeGreaterThan(indexOf(backup));
+    // The backup runs for every deploy, whatever the target is.
+    expect(named(backup).match(/^ {8}if: (.+)$/m)?.[1]).toBe("inputs.mode == 'export' || inputs.mode == 'baseline-apply' || inputs.mode == 'deploy'");
+    expect(named('Payment baseline').match(/^ {8}if: (.+)$/m)?.[1]).toBe("inputs.mode == 'baseline-dry-run' || inputs.mode == 'baseline-apply'");
     // Firebase selects by name, so exactly one export may have this name.
     const exported = readFileSync(new URL('../../../functions/src/index.ts', import.meta.url), 'utf8');
     expect(exported.match(/^export \{[^}]*\bwaitingPayments\b[^}]*\}/gm)).toHaveLength(1);
