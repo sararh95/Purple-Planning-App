@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
-import { Wallet, ArrowRight, ShieldCheck, Star, Sparkles, Eye, EyeOff, Lock } from 'lucide-react';
+import { Wallet, Sparkles, Eye, EyeOff, Lock } from 'lucide-react';
 import toast from 'react-hot-toast';
 
 const LoginScreen: React.FC = () => {
@@ -73,7 +73,7 @@ const LoginScreen: React.FC = () => {
                         {isLogin ? 'Welcome Back' : 'Get Started'}
                     </h1>
                     <p className="text-[var(--color-text-muted)] text-lg mb-8 font-medium">
-                        Manage your money intelligently with AI.
+                        See your income, spending, bills and debts in one place.
                     </p>
 
                     {/* Toggle */}
@@ -177,7 +177,7 @@ const LoginScreen: React.FC = () => {
 
                     <div className="mt-8 flex items-center justify-center gap-2 text-[var(--color-text-muted)]">
                         <Lock size={14} />
-                        <span className="text-xs font-medium">Bank-level security & encryption</span>
+                        <span className="text-xs font-medium">You see only your own data</span>
                     </div>
 
                     <div className="mt-12 flex justify-between text-xs text-[var(--color-text-muted)] font-medium">
@@ -220,39 +220,18 @@ const LoginScreen: React.FC = () => {
                 {/* Content */}
                 <div className="relative z-10 max-w-xl">
                     <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-purple-500/10 border border-purple-500/20 text-purple-600 dark:text-purple-400 text-xs font-bold uppercase tracking-wider mb-8">
-                        <Sparkles size={12} /> AI Powered Finance
+                        <Sparkles size={12} /> Personal budget planner
                     </div>
 
                     <h2 className="text-6xl font-black text-[var(--color-text-main)] leading-[1.1] mb-8 tracking-tight">
-                        Achieve financial <br />
-                        <span className="text-transparent bg-clip-text bg-gradient-to-r from-slate-500 to-slate-900 dark:from-slate-200 dark:to-slate-500">freedom</span> through <br />
-                        behavioral science.
+                        Work toward financial <br />
+                        <span className="text-transparent bg-clip-text bg-gradient-to-r from-slate-500 to-slate-900 dark:from-slate-200 dark:to-slate-500">freedom</span> one month <br />
+                        at a time.
                     </h2>
 
                     <p className="text-lg text-[var(--color-text-muted)] leading-relaxed mb-12 max-w-lg">
-                        Purple Planning analyzes your spending habits and builds a personalized path to wealth using advanced predictive models.
+                        Plan each month with a budget, follow your bills, and see your debts go down.
                     </p>
-
-                    {/* Trust Badges */}
-                    <div className="flex items-center gap-6">
-                        <div className="flex -space-x-4">
-                            {[1, 2, 3].map((i) => (
-                                <div key={i} className="size-10 rounded-full border-2 border-white dark:border-[#0f0a15] bg-[var(--color-surface-border)] flex items-center justify-center text-xs font-bold text-[var(--color-text-main)] relative z-10">
-                                    <div className="absolute inset-0 bg-gradient-to-br from-purple-500/10 to-blue-500/10 dark:from-purple-500/20 dark:to-blue-500/20"></div>
-                                    <span className="relative">User</span>
-                                </div>
-                            ))}
-                            <div className="size-10 rounded-full border-2 border-[var(--color-background-light)] dark:border-[var(--color-background-dark)] bg-primary-dark flex items-center justify-center text-xs font-bold text-white z-20">
-                                2k+
-                            </div>
-                        </div>
-                        <div>
-                            <div className="flex text-yellow-500 mb-1">
-                                {[1, 2, 3, 4, 5].map(i => <Star key={i} size={14} fill="currentColor" />)}
-                            </div>
-                            <div className="text-xs font-bold text-[var(--color-text-muted)]">Trusted by early adopters</div>
-                        </div>
-                    </div>
                 </div>
             </div>
         </div>

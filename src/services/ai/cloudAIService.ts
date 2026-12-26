@@ -2,7 +2,7 @@ import { httpsCallable } from 'firebase/functions';
 import { functions } from '../../config/firebase';
 import { AI_ENABLED, AI_DISABLED_MESSAGE } from '../../config/features';
 import { Transaction, Subscription, Goal, Debt, Account, SinkingFund, Budget, IncomeSource } from '../../types';
-import { spendingTotals } from '../../utils/spendingTotals';
+import { spendingTotals, type SpendingDebt } from '../../utils/spendingTotals';
 import { isLegacyMonthCarry } from '../../utils/budgetLogic';
 import { normaliseCategory } from '../../../functions/src/budgetMatching';
 
@@ -55,6 +55,8 @@ export interface ChatFinanceData {
     goals: Goal[];
     subscriptions: Subscription[];
     debts: Debt[];
+    /** Live debts plus deleted cards, for the spending sums only. */
+    spendingDebts: readonly SpendingDebt[];
     accounts: Account[];
     sinkingFunds: SinkingFund[];
 }
@@ -63,7 +65,7 @@ export interface ChatFinanceData {
 const RECENT_TRANSACTION_LIMIT = 50;
 
 /** Most recent first, capped. Transactions arrive unsorted from the listener. */
-const recentTransactions = (transactions: Transaction[], debts: Debt[]) =>
+const recentTransactions = (transactions: Transaction[], debts: readonly SpendingDebt[]) =>
     [...transactions]
         .sort((a, b) => b.date.localeCompare(a.date))
         .slice(0, RECENT_TRANSACTION_LIMIT)
@@ -101,14 +103,14 @@ export const buildChatContext = (
     data: ChatFinanceData
 ): Record<string, unknown> => {
     const spendingContext = {
-        spendingSummary: spendingTotals(data.transactions, data.debts),
+        spendingSummary: spendingTotals(data.transactions, data.spendingDebts),
         spendingSummaryScope: 'All recorded transactions, not only the recent rows. Spending includes purchases and card interest; debtPayments is credit card principal only. Use spendingAmount on each recent row for spending, not its recorded amount.',
     };
     switch (contextType) {
         case 'transactions':
             return {
                 ...spendingContext,
-                recentTransactions: recentTransactions(data.transactions, data.debts),
+                recentTransactions: recentTransactions(data.transactions, data.spendingDebts),
                 budgets: data.budgets
             };
         case 'goals':
@@ -117,13 +119,13 @@ export const buildChatContext = (
             return {
                 ...spendingContext,
                 budgets: data.budgets,
-                recentTransactions: recentTransactions(data.transactions, data.debts)
+                recentTransactions: recentTransactions(data.transactions, data.spendingDebts)
             };
         case 'full_audit':
             return {
                 ...spendingContext,
                 summary: totals(data),
-                recentTransactions: recentTransactions(data.transactions, data.debts),
+                recentTransactions: recentTransactions(data.transactions, data.spendingDebts),
                 budgets: data.budgets,
                 goals: data.goals,
                 sinkingFunds: data.sinkingFunds,

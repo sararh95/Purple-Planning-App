@@ -2,7 +2,7 @@ import { test, expect, Page } from '@playwright/test';
 import type { Account, Transaction } from '../src/types';
 import { chargeContribution } from '../functions/src/transactionContributions';
 
-const collections = ['transactions', 'goals', 'budgets', 'accounts', 'subscriptions', 'debts', 'incomeSources', 'sinkingFunds', 'loanAllocations', 'monthlyClosures', 'settings/preferences', 'bnpl_plans'];
+const collections = ['transactions', 'goals', 'budgets', 'accounts', 'subscriptions', 'debts', 'incomeSources', 'sinkingFunds', 'loanAllocations', 'monthlyClosures', 'settings/preferences', 'bnpl_plans', 'deletedCards'];
 async function openHarness(page: Page, mode = '') {
     // Replace only external boundaries. The provider, its effects, forms and
     // validation run unchanged in a real browser. No Firebase connection exists.

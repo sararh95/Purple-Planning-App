@@ -37,7 +37,7 @@ vi.mock('react', async importOriginal => {
 });
 
 const finance = vi.hoisted(() => ({
-    transactions: [] as Transaction[], budgets: [] as Budget[], debts: [] as Debt[],
+    transactions: [] as Transaction[], budgets: [] as Budget[], debts: [] as Debt[], get spendingDebts() { return this.debts; },
     monthlyClosures: [], bnplPlansIncludingHistory: [], subscriptions: [],
     budgetIncomeByMonth: { '2026-11': { manualIncome: 3000, incomeSource: 'current' } },
     budgetStrategy: 'zero-based', budgetActive: true,

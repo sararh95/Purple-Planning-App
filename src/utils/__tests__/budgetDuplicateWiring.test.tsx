@@ -42,7 +42,7 @@ vi.mock('../../context/FinanceContext', () => ({
     useFinance: () => ({
         budgets: state.budgets, transactions: state.transactions, addBudget: state.addBudget,
         budgetActive: true, budgetStrategy: 'envelope', budgetIncomeByMonth: {},
-        debts: [], monthlyClosures: [], subscriptions: [], bnplPlansIncludingHistory: [],
+        debts: [], spendingDebts: [], monthlyClosures: [], subscriptions: [], bnplPlansIncludingHistory: [],
         isMonthLocked: () => false,
     }),
 }));

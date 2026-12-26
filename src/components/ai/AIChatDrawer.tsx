@@ -39,7 +39,7 @@ const AIChatDrawer: React.FC<AIChatDrawerProps> = ({
     // client sent the context LABEL in the field the server reads as the data.
     // The finance state is already loaded here by the context's listeners, so
     // there is nothing extra to fetch.
-    const { transactions, budgets, goals, subscriptions, debts, accounts, sinkingFunds } = useFinance();
+    const { transactions, budgets, goals, subscriptions, debts, spendingDebts, accounts, sinkingFunds } = useFinance();
     const messagesEndRef = useRef<HTMLDivElement>(null);
 
     const scrollToBottom = () => {
@@ -73,7 +73,7 @@ const AIChatDrawer: React.FC<AIChatDrawerProps> = ({
 
         try {
             const contextData = buildChatContext(contextType, {
-                transactions, budgets, goals, subscriptions, debts, accounts, sinkingFunds
+                transactions, budgets, goals, subscriptions, debts, spendingDebts, accounts, sinkingFunds
             });
             const reply = await sendChatMessage(text, contextType, contextData);
             const aiMessage: ChatMessage = {

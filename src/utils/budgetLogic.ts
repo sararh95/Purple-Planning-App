@@ -1,5 +1,5 @@
 import { Debt, Transaction, MonthlyClosure } from '../types';
-import { cardPaymentBreakdown } from './spendingTotals';
+import { cardPaymentBreakdown, type SpendingDebt } from './spendingTotals';
 
 /** Historical wizard bookkeeping is preserved in history, not treated as new income/spending. */
 export const isLegacyMonthCarry = (row: Partial<Transaction>) => !row.sourceAccountId && !row.sourceDebtId && !row.linkedDebtId
@@ -38,7 +38,7 @@ export interface EnvelopeStatus {
  * described a different behaviour, so nobody could tell what was intended. If the
  * rule ever changes, change all three.
  */
-export const calculateRollover = (transactions: Transaction[], currentMonthYYYYMM: string, closures: MonthlyClosure[] = [], debts: readonly Debt[] = []): number => {
+export const calculateRollover = (transactions: Transaction[], currentMonthYYYYMM: string, closures: MonthlyClosure[] = [], debts: readonly SpendingDebt[] = []): number => {
     const [yearStr, monthStr] = currentMonthYYYYMM.split('-');
     const currentYear = parseInt(yearStr);
     const currentMonth = parseInt(monthStr);

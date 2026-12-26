@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { isLiabilityAccount, isLiabilityType } from '../utils/netWorth';
+import { CARD_PAYMENTS_LINE } from '../utils/deleteQuestion';
 import { useNavigate } from 'react-router-dom';
 import { useFinance } from '../context/FinanceContext';
 import { Account } from '../types';
@@ -60,7 +61,7 @@ interface AccountsEditorProps extends Omit<ManageAccountsModalProps, 'isOpen'> {
 
 const AccountsEditor: React.FC<AccountsEditorProps> = ({ onClose, initialView = 'list', allowedTypes, initialEditId, isSaving, setIsSaving }) => {
     const navigate = useNavigate();
-    const { accounts, addAccount, updateAccount, deleteAccount, debts } = useFinance();
+    const { accounts, addAccount, updateAccount, deleteAccount, debts, transactions } = useFinance();
     const defaultType = allowedTypes?.includes('credit_card') ? 'credit_card' : allowedTypes?.[0] ?? 'checking';
     const [isAdding, setIsAdding] = useState(initialView === 'add' && !initialEditId);
     const [loadedAccount, setLoadedAccount] = useState<Account | null>(null);
@@ -193,7 +194,9 @@ const AccountsEditor: React.FC<AccountsEditorProps> = ({ onClose, initialView = 
     const handleDelete = (id: string) => {
         const linkedDebt = debts.find(debt => debt.linkedAccountId === id);
         const question = 'Are you sure you want to delete this account?';
-        if (confirm(linkedDebt ? `${question} This also deletes 1 linked debt.` : question)) {
+        const extra = linkedDebt?.type === 'bnpl' ? ` ${linkedDebt.name} and all its pay later plans go with it.`
+            : linkedDebt?.type === 'credit_card' && transactions.some(row => row.type === 'expense' && row.linkedDebtId === linkedDebt.id) ? ` ${CARD_PAYMENTS_LINE}` : '';
+        if (confirm(linkedDebt ? `${question} This also deletes 1 linked debt.${extra}` : question)) {
             deleteAccount(id);
         }
     };

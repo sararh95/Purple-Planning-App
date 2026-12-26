@@ -6,7 +6,7 @@ import { paymentStatusFor, debtOccurrenceStatus } from '../utils/paymentStatus';
 import { debtSchedule } from '../utils/debtSchedule';
 import { AlertTriangle, Clock, Edit2, Trash2, MoreVertical, ChevronDown, TrendingUp, Zap, Check } from 'lucide-react';
 import { formatDateForDisplay, formatLocalDateString, dateInMonth, monthKeyOf, parseLocalDate } from '../utils/dateUtils';
-import { generatePayoffPlan, assessPayoff } from '../utils/payoffUtils';
+import { averageMonthlyPayment, generatePayoffPlan, assessPayoff } from '../utils/payoffUtils';
 
 interface DebtCardProps {
     debt: Debt;
@@ -63,8 +63,14 @@ const DebtCard: React.FC<DebtCardProps> = ({
     const [tempTarget, setTempTarget] = useState(debt.targetPayment || debt.minPayment);
 
     // Derived Values
+    const isDeferred = debt.studentLoanDetails?.status === 'in_school' || debt.studentLoanDetails?.status === 'grace';
     const monthlyMinimum = debtSchedule({ ...debt, targetPayment: 0 }, monthKeyOf(selectedMonth)).reduce((sum, row) => sum + row.amount, 0);
     const currentTarget = debtSchedule(debt, monthKeyOf(selectedMonth)).reduce((sum, row) => sum + row.amount, 0);
+    // BL-O368: Average monthly payment for the payoff plan so weekly/bi-weekly
+    // schedules do not swing with the 0/4/5 occurrences in the selected month.
+    const payoffMonthlyPayment = !isDeferred && (debt.frequency === 'weekly' || debt.frequency === 'bi-weekly') && debt.startDate
+        ? Math.max(debt.targetPayment || 0, averageMonthlyPayment(debt.minPayment || 0, debt.frequency))
+        : currentTarget;
 
     // Time Travel Logic
     // BL-O119. `isPastMonth` was computed here and never read. It is gone rather
@@ -108,14 +114,11 @@ const DebtCard: React.FC<DebtCardProps> = ({
     const dueDate = nextDue ? parseLocalDate(nextDue) : debt.dueDate
         ? dateInMonth(selectedMonth.getFullYear(), selectedMonth.getMonth(), debt.dueDate)
         : new Date(selectedMonth.getFullYear(), selectedMonth.getMonth() + 1, 0);
-    const isDeferred = debt.studentLoanDetails?.status === 'in_school' || debt.studentLoanDetails?.status === 'grace';
-
-
     // Calculate Plan on the fly for visualization
     const payoffPlan = useMemo(() => {
         if (!showPayoffPlan) return [];
-        return generatePayoffPlan(debt, currentTarget);
-    }, [debt, currentTarget, showPayoffPlan]);
+        return generatePayoffPlan(debt, payoffMonthlyPayment);
+    }, [debt, payoffMonthlyPayment, showPayoffPlan]);
 
     const finalInstallment = payoffPlan.at(-1);
     const payoffDate = finalInstallment && finalInstallment.remainingBalance <= 0.01 ? finalInstallment.dueDate : null;
@@ -123,7 +126,7 @@ const DebtCard: React.FC<DebtCardProps> = ({
     // BL-O117. An empty `payoffPlan` means either "not showing one" or "there is
     // no finite plan at this payment". Only the second deserves to be said out
     // loud, and the old gate (`payoffPlan.length > 0`) rendered nothing for both.
-    const viability = useMemo(() => assessPayoff(debt, currentTarget), [debt, currentTarget]);
+    const viability = useMemo(() => assessPayoff(debt, payoffMonthlyPayment), [debt, payoffMonthlyPayment]);
 
     // Determines text color based on payment sufficiency
     const getTargetStatusColor = () => {

@@ -8,7 +8,7 @@ import toast from 'react-hot-toast';
 
 const MicroSavingsScreen: React.FC = () => {
     const { goals, transactions } = useFinance(); // Get real goals and transactions
-    const { settings, updateSettings } = useSettings();
+    const { settings, updateSettings, loading } = useSettings();
 
     // State
     // State (Initialized from settings, adjusted locally until saved)
@@ -17,17 +17,13 @@ const MicroSavingsScreen: React.FC = () => {
     const [bufferInput, setBufferInput] = useState<number | string>(100);
     const [selectedGoal, setSelectedGoal] = useState(goals[0]?.id || '');
 
-    // Sync state with settings when they load — once, on the first load only.
-    //
-    // It used to run on every change to `settings`. updateSettings now rolls its
-    // optimistic state back when a write fails, which changes `settings` and
-    // would re-run this, resetting the form to the stored values and destroying
-    // the edits the user needs in order to retry.
-    const hydratedFromSettings = React.useRef(false);
+    // Follow saved settings until the user edits the form (BL-O250).
+    // Skipping while loading avoids copying defaults before saved settings arrive,
+    // and stopping after an edit keeps user changes intact if a save rolls back.
+    const hasUserEdited = React.useRef(false);
     React.useEffect(() => {
-        if (hydratedFromSettings.current) return;
+        if (loading || hasUserEdited.current) return;
         if (settings?.microSavings) {
-            hydratedFromSettings.current = true;
             setIsActive(settings.microSavings.isActive);
             setMaxDaily(settings.microSavings.maxDaily);
             setBufferInput(settings.microSavings.buffer);
@@ -35,7 +31,7 @@ const MicroSavingsScreen: React.FC = () => {
                 setSelectedGoal(settings.microSavings.targetGoalId);
             }
         }
-    }, [settings]);
+    }, [settings, loading]);
 
     const handleSaveSettings = async () => {
         const buffer = typeof bufferInput === 'number' ? bufferInput : parseInt(bufferInput);
@@ -108,7 +104,7 @@ const MicroSavingsScreen: React.FC = () => {
             </header>
 
             <main className="flex-1 overflow-y-auto p-8 lg:p-10">
-                <div className="max-w-[1400px] mx-auto space-y-8">
+                <fieldset disabled={loading} className="min-w-0 max-w-[1400px] mx-auto space-y-8">
 
                     {/* TOP ROW */}
                     <div className="flex flex-col gap-6">
@@ -135,7 +131,10 @@ const MicroSavingsScreen: React.FC = () => {
                                 role="switch"
                                 aria-labelledby="micro-savings-preference"
                                 aria-checked={isActive}
-                                onClick={() => setIsActive(!isActive)}
+                                onClick={() => {
+                                    hasUserEdited.current = true;
+                                    setIsActive(!isActive);
+                                }}
                                 className={`relative w-16 h-8 rounded-full transition-colors duration-300 z-10 ${isActive ? 'bg-purple-600' : 'bg-purple-200 dark:bg-white/10'}`}
                             >
                                 <div className={`absolute top-1 left-1 size-6 bg-white rounded-full shadow-md transition-transform duration-300 ${isActive ? 'translate-x-8' : 'translate-x-0'}`}></div>
@@ -164,6 +163,7 @@ const MicroSavingsScreen: React.FC = () => {
                             <div className="flex justify-between items-center mb-8">
                                 <h3 className="font-bold text-lg text-purple-950 dark:text-white">Configuration</h3>
                                 <button className="text-xs font-bold text-purple-600 hover:text-purple-500 dark:text-purple-400 dark:hover:text-purple-300" onClick={() => {
+                                    hasUserEdited.current = true;
                                     setMaxDaily(5);
                                     setBufferInput(100);
                                     setIsActive(false);
@@ -183,7 +183,10 @@ const MicroSavingsScreen: React.FC = () => {
                                     max="50"
                                     step="1"
                                     value={maxDaily}
-                                    onChange={(e) => setMaxDaily(parseInt(e.target.value))}
+                                    onChange={(e) => {
+                                        hasUserEdited.current = true;
+                                        setMaxDaily(parseInt(e.target.value));
+                                    }}
                                     className="w-full h-2 bg-purple-100 dark:bg-white/10 rounded-lg appearance-none cursor-pointer accent-purple-600"
                                 />
                                 <div className="flex justify-between mt-2 text-[10px] font-bold text-purple-900/20 dark:text-white/20">
@@ -203,7 +206,10 @@ const MicroSavingsScreen: React.FC = () => {
                                         id="minimum-checking-balance-buffer"
                                         type="number"
                                         value={bufferInput}
-                                        onChange={(e) => setBufferInput(e.target.value)}
+                                        onChange={(e) => {
+                                            hasUserEdited.current = true;
+                                            setBufferInput(e.target.value);
+                                        }}
                                         className="w-full h-12 bg-purple-50 dark:bg-[var(--color-background-dark)] border border-[var(--color-surface-border)] rounded-xl pl-8 pr-4 text-purple-900 dark:text-white font-bold text-sm focus:border-purple-600 outline-none transition-colors placeholder:text-purple-900/20"
                                     />
                                 </div>
@@ -214,7 +220,10 @@ const MicroSavingsScreen: React.FC = () => {
                                 <label className="text-xs font-bold text-purple-900/60 dark:text-white/60 mb-3 block">Target Goal Fund</label>
                                 <select
                                     value={selectedGoal}
-                                    onChange={(e) => setSelectedGoal(e.target.value)}
+                                    onChange={(e) => {
+                                        hasUserEdited.current = true;
+                                        setSelectedGoal(e.target.value);
+                                    }}
                                     className="w-full h-12 bg-purple-50 dark:bg-[var(--color-background-dark)] border border-[var(--color-surface-border)] rounded-xl px-4 text-purple-900 dark:text-white font-bold text-sm focus:border-purple-600 outline-none transition-colors appearance-none"
                                 >
                                     {goals.length > 0 ? goals.map(g => (
@@ -225,7 +234,7 @@ const MicroSavingsScreen: React.FC = () => {
 
                             <button
                                 onClick={handleSaveSettings}
-                                className="w-full py-4 bg-purple-600 hover:bg-purple-500 text-white rounded-xl font-bold text-sm shadow-[0_0_20px_-5px_rgba(147,51,234,0.5)] transition-all"
+                                className="w-full py-4 bg-purple-600 hover:bg-purple-500 text-white rounded-xl font-bold text-sm shadow-[0_0_20px_-5px_rgba(147,51,234,0.5)] transition-all disabled:opacity-50 disabled:cursor-not-allowed"
                             >
                                 Save Settings
                             </button>
@@ -302,7 +311,7 @@ const MicroSavingsScreen: React.FC = () => {
                         </div>
                     )}
 
-                </div>
+                </fieldset>
             </main>
         </>
     );

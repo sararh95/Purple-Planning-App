@@ -40,7 +40,7 @@ const MonthEndWizard: React.FC<MonthEndWizardProps> = ({ month, onClose }) => {
     const {
         transactions, budgets, incomeSources, updateTransaction,
         updateInvoice, payInvoice, addTransaction, addBudget, correctDebtBalance, user,
-        goals, debts, accounts, subscriptions, updateDebt, finalizeMonth, reopenMonth, saveMonthDraft, prepareMonthlyBudgets,
+        goals, debts, spendingDebts, accounts, subscriptions, updateDebt, finalizeMonth, reopenMonth, saveMonthDraft, prepareMonthlyBudgets,
         monthlyClosures, isMonthLocked
     } = useFinance();
 
@@ -177,8 +177,8 @@ const MonthEndWizard: React.FC<MonthEndWizardProps> = ({ month, onClose }) => {
     const closingBudgets = useMemo(() => dashboardBudgets(budgets, transactions, closureId, getCurrentMonthId()), [budgets, transactions, closureId]);
     const totalLimit = closingBudgets.reduce((sum, budget) => sum + Math.round(budget.limit * 100), 0) / 100;
     const totalSpend = useMemo(() => transactions.filter(row => row.date.slice(0, 7) === closureId && !isLegacyMonthCarry(row) && (row.type === 'expense' || closingBudgets.some(budget => transactionMatchesBudget(row, budget))))
-        .reduce((sum, row) => sum + (cardPaymentBreakdown(row, debts)?.spendingCents ?? Math.round(spendContribution(row) * 100)), 0) / 100,
-        [transactions, debts, closureId, closingBudgets]);
+        .reduce((sum, row) => sum + (cardPaymentBreakdown(row, spendingDebts)?.spendingCents ?? Math.round(spendContribution(row) * 100)), 0) / 100,
+        [transactions, spendingDebts, closureId, closingBudgets]);
     const variance = Math.round((totalLimit - totalSpend) * 100) / 100;
     const pendingBills = useMemo(() => cashAvailability({ accounts: [], debts: [], goals: [], bnplPlans: [], subscriptions, transactions, today: month }).unpaidBills,
         [subscriptions, transactions, month]);

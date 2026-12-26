@@ -42,6 +42,11 @@ export function assessPayoff(debt: Debt, monthlyPayment: number): PayoffViabilit
     };
 }
 
+/** BL-O368: an average month, rounded up to a whole cent so that the listed payments add up to the debt. */
+export function averageMonthlyPayment(perPayment: number, frequency: 'weekly' | 'bi-weekly'): number {
+    return Math.ceil(Math.round(perPayment * (frequency === 'weekly' ? 52 : 26) / 12 * 10000) / 100) / 100;
+}
+
 /**
  * Generate a payoff plan for a debt based on monthly payment amount.
  * Returns an array of projected installments until the debt is paid off.

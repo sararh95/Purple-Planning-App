@@ -4,6 +4,7 @@ import { formatCurrency } from '../utils/currency';
 import { format, isValid } from 'date-fns';
 import { parseLocalDate } from '../utils/dateUtils';
 import GoalPlanSummary from './GoalPlanSummary';
+import { goalProgressFill } from '../utils/goalProgress';
 
 interface SinkingFundCardProps {
     fund: SinkingFund;
@@ -22,6 +23,7 @@ const SinkingFundCard: React.FC<SinkingFundCardProps> = ({ fund, onContribute, o
     // Color Theme (Default to indigo if missing)
     const colorClass = fund.color || 'bg-indigo-500';
     const textColorClass = colorClass.replace('bg-', 'text-');
+    const progressFill = goalProgressFill(fund.color);
 
     return (
         <div className="group relative bg-[var(--color-background-surface)] border border-[var(--color-surface-border)] rounded-2xl p-5 hover:border-[var(--color-text-description)] transition-all shadow-sm hover:shadow-md">
@@ -58,8 +60,8 @@ const SinkingFundCard: React.FC<SinkingFundCardProps> = ({ fund, onContribute, o
                 </div>
                 <div className="h-2.5 w-full bg-[var(--color-background-light)] rounded-full overflow-hidden">
                     <div
-                        className={`h-full ${colorClass} transition-all duration-500 ease-out`}
-                        style={{ width: `${progress}%` }}
+                        className={['h-full', progressFill.className, 'transition-all duration-500 ease-out'].filter(Boolean).join(' ')}
+                        style={{ width: `${progress}%`, ...(progressFill.backgroundColor ? { backgroundColor: progressFill.backgroundColor } : {}) }}
                     />
                 </div>
             </div>

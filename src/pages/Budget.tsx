@@ -38,6 +38,7 @@ const BudgetScreen: React.FC = () => {
         setBudgetActive,
         subscriptions,
         debts,
+        spendingDebts,
         bnplPlansIncludingHistory,
         addTransaction,
         refreshBudgetSpend,
@@ -390,8 +391,8 @@ const BudgetScreen: React.FC = () => {
 
     // [NEW] Calculate Rollover from Previous Month
     const rolloverAmount = useMemo(() => {
-        return calculateRollover(transactions, selectedMonth, monthlyClosures, debts);
-    }, [transactions, selectedMonth, monthlyClosures, debts]);
+        return calculateRollover(transactions, selectedMonth, monthlyClosures, spendingDebts);
+    }, [transactions, selectedMonth, monthlyClosures, spendingDebts]);
 
     // Total Income = (Base Strategy Income) + (Rollover) + (Emergency Dip)
     // Emergency Dip is always additive, regardless of whether we use Average, Lowest, or Current.

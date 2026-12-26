@@ -10,7 +10,7 @@ const dashboardHash = '#/dashboard';
 const errorBody = 'Could not load your finances. Refresh to try again.';
 const waitingBody = 'Waiting for a connection to check your setup.';
 const financeReads = [
-    'accounts', 'bnpl_plans', 'budgets', 'debts', 'goals', 'incomeSources',
+    'accounts', 'bnpl_plans', 'budgets', 'debts', 'deletedCards', 'goals', 'incomeSources',
     'loanAllocations', 'monthlyClosures', preferencesPath, 'sinkingFunds', 'subscriptions', 'transactions',
 ];
 

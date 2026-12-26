@@ -28,7 +28,7 @@ import { MoreVertical, Filter, Check, Settings, Wallet, CreditCard, Landmark, Ch
 
 const DashboardScreen: React.FC = () => {
     const navigate = useNavigate();
-    const { transactions, goals, budgets, accounts, subscriptions, debts, loading, allBNPLPlans, bnplPlansIncludingHistory } = useFinance();
+    const { transactions, goals, budgets, accounts, subscriptions, debts, spendingDebts, loading, allBNPLPlans, bnplPlansIncludingHistory } = useFinance();
     const { settings } = useSettings();
     const userName = settings.userName || 'there';
 
@@ -61,15 +61,15 @@ const DashboardScreen: React.FC = () => {
     }), [transactions, selectedMonth]);
 
     const totalIncome = useMemo(() => monthlyTransactions.filter(t => t.type === 'income').reduce((sum, t) => sum + t.amount, 0), [monthlyTransactions]);
-    const { spending: totalExpenses, debtPayments } = useMemo(() => spendingTotals(monthlyTransactions, debts), [monthlyTransactions, debts]);
+    const { spending: totalExpenses, debtPayments } = useMemo(() => spendingTotals(monthlyTransactions, spendingDebts), [monthlyTransactions, spendingDebts]);
     const netSavings = totalIncome - totalExpenses;
 
     // Display copies only: chart components sum their amount fields. Original
     // rows still feed balances, budgets, obligations, calendar and all writes.
     const cashFlowTransactions = useMemo(() => transactions.map(t => t.type === 'expense'
-        ? { ...t, amount: spendingTotals([t], debts).spending } : t), [transactions, debts]);
-    const breakdownTransactions = useMemo(() => monthlyTransactions.map(t => ({ ...t, amount: spendingTotals([t], debts).spending }))
-        .filter(t => t.amount !== 0), [monthlyTransactions, debts]);
+        ? { ...t, amount: spendingTotals([t], spendingDebts).spending } : t), [transactions, spendingDebts]);
+    const breakdownTransactions = useMemo(() => monthlyTransactions.map(t => ({ ...t, amount: spendingTotals([t], spendingDebts).spending }))
+        .filter(t => t.amount !== 0), [monthlyTransactions, spendingDebts]);
 
     // Trend Calculations (Month over Month)
     const trends = useMemo(() => {
@@ -83,7 +83,7 @@ const DashboardScreen: React.FC = () => {
         });
 
         const prevIncome = prevMonthTrans.filter(t => t.type === 'income').reduce((sum, t) => sum + t.amount, 0);
-        const prevExpenses = spendingTotals(prevMonthTrans, debts).spending;
+        const prevExpenses = spendingTotals(prevMonthTrans, spendingDebts).spending;
         const prevSavings = prevIncome - prevExpenses;
 
         // Debt Trend (Total Liability Change - requires snapshots, but we'll approximate with net change)
@@ -95,7 +95,7 @@ const DashboardScreen: React.FC = () => {
             savings: calculateTrend(netSavings, prevSavings),
             debt: debtTrend
         };
-    }, [transactions, selectedMonth, totalIncome, totalExpenses, netSavings, debts]);
+    }, [transactions, selectedMonth, totalIncome, totalExpenses, netSavings, spendingDebts]);
 
     // BL-O54: one shared rule (src/utils/netWorth.ts). This screen used to leave
     // `bnpl` out of the asset EXCLUSION list while counting it as a liability,
