@@ -56,6 +56,8 @@ export function finalizeMonthCommand(db: Firestore, uid: string, closure: Monthl
             return { id, ref, snapshot: await tx.get(ref) };
         }));
         for (const goal of goals) {
+            // A deleted goal took its earlier earmark with it. Only a goal chosen now must exist.
+            if (!goal.snapshot.exists() && goal.id !== desired.appliedGoal?.id) continue;
             if (!goal.snapshot.exists()) throw new Error('An allocated goal no longer exists. Review the allocation before closing.');
             const balance = goal.snapshot.data().savedAmount;
             const value = cents(balance) - (prior?.id === goal.id ? cents(prior.amount) : 0)

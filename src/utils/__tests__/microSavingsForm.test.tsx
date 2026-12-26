@@ -86,6 +86,12 @@ describe('the Micro Savings form follows the saved settings (BL-O250)', () => {
         await save();
         expect(store.updateSettings).toHaveBeenCalledExactlyOnceWith({ microSavings: saved });
     });
+    it('counts a deleted goal as not chosen, and does not show or save another goal (BL-O170)', async () => {
+        answer({ ...saved, targetGoalId: 'deleted' });
+        expect(goal().props.value).toBe('');
+        await save();
+        expect(store.updateSettings).toHaveBeenCalledExactlyOnceWith({ microSavings: { ...saved, targetGoalId: '' } });
+    });
     it('shows the saved values when an empty answer from this device comes first', () => {
         answer(DEFAULT_SETTINGS.microSavings);
         answer(saved);

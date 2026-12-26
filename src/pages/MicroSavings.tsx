@@ -15,7 +15,9 @@ const MicroSavingsScreen: React.FC = () => {
     const [isActive, setIsActive] = useState(false);
     const [maxDaily, setMaxDaily] = useState(5);
     const [bufferInput, setBufferInput] = useState<number | string>(100);
-    const [selectedGoal, setSelectedGoal] = useState(goals[0]?.id || '');
+    const [selectedGoal, setSelectedGoal] = useState('');
+    /** A goal that was deleted counts as not chosen. */
+    const targetGoalId = goals.some(goal => goal.id === selectedGoal) ? selectedGoal : '';
 
     // Follow saved settings until the user edits the form (BL-O250).
     // Skipping while loading avoids copying defaults before saved settings arrive,
@@ -27,9 +29,7 @@ const MicroSavingsScreen: React.FC = () => {
             setIsActive(settings.microSavings.isActive);
             setMaxDaily(settings.microSavings.maxDaily);
             setBufferInput(settings.microSavings.buffer);
-            if (settings.microSavings.targetGoalId) {
-                setSelectedGoal(settings.microSavings.targetGoalId);
-            }
+            setSelectedGoal(settings.microSavings.targetGoalId || '');
         }
     }, [settings, loading]);
 
@@ -45,7 +45,7 @@ const MicroSavingsScreen: React.FC = () => {
                 isActive,
                 maxDaily,
                 buffer,
-                targetGoalId: selectedGoal
+                targetGoalId
             }
         });
         if (!saved) return; // updateSettings toasted and rolled the state back
@@ -219,16 +219,15 @@ const MicroSavingsScreen: React.FC = () => {
                             <div className="mb-8">
                                 <label className="text-xs font-bold text-purple-900/60 dark:text-white/60 mb-3 block">Target Goal Fund</label>
                                 <select
-                                    value={selectedGoal}
+                                    value={targetGoalId}
                                     onChange={(e) => {
                                         hasUserEdited.current = true;
                                         setSelectedGoal(e.target.value);
                                     }}
                                     className="w-full h-12 bg-purple-50 dark:bg-[var(--color-background-dark)] border border-[var(--color-surface-border)] rounded-xl px-4 text-purple-900 dark:text-white font-bold text-sm focus:border-purple-600 outline-none transition-colors appearance-none"
                                 >
-                                    {goals.length > 0 ? goals.map(g => (
-                                        <option key={g.id} value={g.id}>{g.name}</option>
-                                    )) : <option>General Savings</option>}
+                                    <option value="">{goals.length > 0 ? 'Choose a goal' : 'No goals yet'}</option>
+                                    {goals.map(g => <option key={g.id} value={g.id}>{g.name}</option>)}
                                 </select>
                             </div>
 

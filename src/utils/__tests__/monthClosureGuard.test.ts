@@ -113,6 +113,29 @@ describe('month close date rule', () => {
         expect(tx.update).not.toHaveBeenCalled();
     });
 
+    describe('after the goal of an earlier close was deleted (BL-O170)', () => {
+        const goalPath = (id: string) => `users/${uid}/goals/${id}`;
+        const reopened = (id = '2026-11') => documents.set(monthPath(id), { ...closureFor(id), status: 'draft', isClosed: false, effectsVersion: 1,
+            selectedAction: 'sinking_fund', targetGoalId: 'gone', carryAmount: 0, appliedGoal: { id: 'gone', amount: 50 } });
+
+        it('closes with another action', async () => {
+            reopened();
+            await expect(close(closureFor('2026-11'))).resolves.toBeUndefined();
+            expect(tx.update).not.toHaveBeenCalled();
+            expect(tx.set).toHaveBeenCalledWith(monthPath('2026-11'), expect.objectContaining({ appliedGoal: null, carryAmount: 50 }));
+        });
+        it('closes with another goal', async () => {
+            reopened(); documents.set(goalPath('house'), { savedAmount: 10 });
+            await expect(close({ ...closureFor('2026-11'), selectedAction: 'sinking_fund', targetGoalId: 'house' })).resolves.toBeUndefined();
+            expect(tx.update).toHaveBeenCalledExactlyOnceWith(goalPath('house'), { savedAmount: 60 });
+        });
+        it('still refuses the deleted goal itself', async () => {
+            reopened();
+            await expect(close({ ...closureFor('2026-11'), selectedAction: 'sinking_fund', targetGoalId: 'gone' })).rejects.toThrow('An allocated goal no longer exists.');
+            expectNoWrites();
+        });
+    });
+
     it('requires reopening a finalized current month before changing its action', async () => {
         const closure = closureFor('2026-12');
         documents.set(monthPath(closure.id), { ...closure, effectsVersion: 1, carryAmount: 50 });
