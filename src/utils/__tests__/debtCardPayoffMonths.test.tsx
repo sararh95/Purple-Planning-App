@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import DebtCard from '../../components/DebtCard';
 import type { Debt } from '../../types';
+import { averageMonthlyPayment, generatePayoffPlan } from '../payoffUtils';
 
 const debt = (fields: Partial<Debt>): Debt => ({ id: 'd', name: 'Debt', type: 'loan', balance: 1000, minPayment: 25, rate: 0, ...fields }) as Debt;
 const months = (value: Debt, year: number, month: number) => renderToStaticMarkup(<DebtCard debt={value} strategy="avalanche"
@@ -22,5 +23,14 @@ describe('months to pay off do not change with the month on screen (BL-O368)', (
         ['monthly with a target', { dueDate: 15, targetPayment: 250 }, '4'],
     ] as [string, Partial<Debt>, string][])('%s', (_name, fields, expected) => {
         expect(views.map(([year, month]) => months(debt(fields), year, month))).toEqual(views.map(() => expected));
+    });
+    it('lists whole-cent payments that add up to the debt', () => {
+        expect(averageMonthlyPayment(25, 'weekly')).toBe(108.34);
+        expect(averageMonthlyPayment(2.4, 'bi-weekly')).toBe(5.2);
+        for (const [frequency, last] of [['weekly', 108.26], ['bi-weekly', 54.09]] as const) {
+            const rows = generatePayoffPlan(debt({ balance: 1300 }), averageMonthlyPayment(25, frequency));
+            expect(rows.reduce((sum, row) => sum + Math.round(row.amount * 100), 0)).toBe(130000);
+            expect(rows.at(-1)?.amount).toBe(last);
+        }
     });
 });

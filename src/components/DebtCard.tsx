@@ -6,7 +6,7 @@ import { paymentStatusFor, debtOccurrenceStatus } from '../utils/paymentStatus';
 import { debtSchedule } from '../utils/debtSchedule';
 import { AlertTriangle, Clock, Edit2, Trash2, MoreVertical, ChevronDown, TrendingUp, Zap, Check } from 'lucide-react';
 import { formatDateForDisplay, formatLocalDateString, dateInMonth, monthKeyOf, parseLocalDate } from '../utils/dateUtils';
-import { generatePayoffPlan, assessPayoff } from '../utils/payoffUtils';
+import { averageMonthlyPayment, generatePayoffPlan, assessPayoff } from '../utils/payoffUtils';
 
 interface DebtCardProps {
     debt: Debt;
@@ -69,7 +69,7 @@ const DebtCard: React.FC<DebtCardProps> = ({
     // BL-O368: Average monthly payment for the payoff plan so weekly/bi-weekly
     // schedules do not swing with the 0/4/5 occurrences in the selected month.
     const payoffMonthlyPayment = !isDeferred && (debt.frequency === 'weekly' || debt.frequency === 'bi-weekly') && debt.startDate
-        ? Math.max(debt.targetPayment || 0, (debt.minPayment || 0) * (debt.frequency === 'weekly' ? 52 : 26) / 12)
+        ? Math.max(debt.targetPayment || 0, averageMonthlyPayment(debt.minPayment || 0, debt.frequency))
         : currentTarget;
 
     // Time Travel Logic
