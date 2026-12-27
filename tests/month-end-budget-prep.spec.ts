@@ -75,7 +75,7 @@ async function back(page: Page) {
 }
 
 async function remainder(page: Page, amount: number) {
-    await expect(wizard(page).getByText(/remainder\. Confirm the amount/)).toContainText(dollars(amount));
+    await expect(wizard(page).getByText(/left \(income less spending\)\. Confirm the amount/)).toContainText(dollars(amount));
 }
 
 async function cardPreview(page: Page, category: string, reason: string, status: string) {
@@ -126,6 +126,9 @@ async function expectSameCopy(data: FinanceData, category: string, limit: number
 async function seedFoodAndBuffer(data: FinanceData) {
     await budgetRow(data, 'food', 'Food', 200);
     await budgetRow(data, 'buffer', 'Buffer', 1000);
+    await data.set('transactions/income', {
+        id: 'income', amount: 1200, category: 'Salary', date: `${previous}-05`, description: 'Paycheck', type: 'income',
+    });
     await expenseRow(data, 'food-spend', 240);
 }
 
@@ -147,7 +150,8 @@ test('R1 Summary Back recomputes both spending and percentage from the edited cl
     const food = await copied(data, 'Food', 200);
 
     await editFood(data);
-    await remainder(page, 890);
+    await waitForBudgetSnapshot(page, data.uid, 'food', 250);
+    await remainder(page, 840);
     await back(page);
     await overBudget(page, 'Food', 360, 144, 360);
     await kept(page, 'Food', 250);
@@ -219,14 +223,14 @@ test('R5a keeps a still-offered Update selected and falls back to Keep when Upda
     await overBudget(page, 'Food', 240, 120, 240, true);
     await overBudget(page, 'Fuel', 260, 130, 260, true);
     await review(page);
-    await remainder(page, 900);
+    await remainder(page, 700);
     const food = await copied(data, 'Food', 240);
     const fuel = await copied(data, 'Fuel', 260);
     expect(await data.get(closurePath)).toBeNull();
 
     await expenseRow(data, 'food-spend', 360);
     await expenseRow(data, 'fuel-spend', 200, 'Fuel');
-    await remainder(page, 840);
+    await remainder(page, 640);
     await back(page);
     await overBudget(page, 'Food', 360, 180, 360, true);
     await cardPreview(page, 'Fuel', 'On track.', 'on track');
@@ -249,7 +253,6 @@ test('R5b retains Custom text and zero, and clears a removed category even if it
     await enterCustom(page, 'Phone', '0.00');
     await enterCustom(page, 'Archive', '18.75');
     await review(page);
-    await remainder(page, 1170);
     const home = await copied(data, 'Home', 375.50);
     const phone = await copied(data, 'Phone', 0);
     const archive = await copied(data, 'Archive', 18.75);
@@ -258,7 +261,7 @@ test('R5b retains Custom text and zero, and clears a removed category even if it
     await budgetRow(data, 'phone', 'Phone', 100);
     await data.remove('budgets/archive');
     await budgetRow(data, 'travel', 'Travel', 140);
-    await remainder(page, 1140);
+    await waitForBudgetSnapshot(page, data.uid, 'travel', 140);
     await back(page);
     for (const [category, text, value] of [['Home', '375.50', '$375.50'], ['Phone', '0.00', '$0.00']]) {
         await expect(custom(page, category)).toHaveText(value);
@@ -276,7 +279,7 @@ test('R5b retains Custom text and zero, and clears a removed category even if it
     await expectSameCopy(data, 'Archive', 18.75, archive);
 
     await budgetRow(data, 'archive', 'Archive', 125);
-    await remainder(page, 1265);
+    await waitForBudgetSnapshot(page, data.uid, 'archive', 125);
     await back(page);
     await kept(page, 'Archive', 125);
     await custom(page, 'Archive').click();
@@ -344,7 +347,7 @@ test('G1 Financial Health re-entry refreshes the preview, resets Keep and writes
     await overBudget(page, 'Food', 240, 120, 240, true);
     await back(page);
     await editFood(data);
-    await expect(wizard(page).getByText('Monthly Budget Limit', { exact: true }).locator('..')).toContainText('$1,250.00');
+    await expect(wizard(page).getByText(/^Budget limits /)).toContainText('Budget limits $1,250.00, under by $890.00');
     await expect(wizard(page).getByText('Total Spend', { exact: true }).locator('..')).toContainText('$360.00');
     await openPrep(page);
     await overBudget(page, 'Food', 360, 144, 360);
