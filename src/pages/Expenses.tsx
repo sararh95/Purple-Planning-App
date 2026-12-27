@@ -239,9 +239,9 @@ const ExpensesScreen: React.FC = () => {
     };
 
     const defaultModalDate = useMemo(() => {
-        const now = new Date();
-        if (selectedMonth.getMonth() === now.getMonth() && selectedMonth.getFullYear() === now.getFullYear()) {
-            return getTodayLocalDateString();
+        const today = getTodayLocalDateString();
+        if (monthKeyOf(selectedMonth) >= today.slice(0, 7)) {
+            return today;
         }
         // Default to the 1st of the selected month if navigating history
         const year = selectedMonth.getFullYear();
