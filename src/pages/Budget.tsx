@@ -1375,7 +1375,7 @@ const BudgetScreen: React.FC = () => {
                                     <span className="text-sm font-bold uppercase tracking-wider">Emergency Dip</span>
                                 </div>
                                 <p className="text-sm text-[var(--color-text-main)]/80 mb-4">
-                                    Need to borrow from next month? Access funds now, but start next month with a deficit.
+                                    Need to borrow from next month? What you spend of it leaves less money for next month.
                                 </p>
                                 <button
                                     onClick={() => setIsEmergencyDipModalOpen(true)}

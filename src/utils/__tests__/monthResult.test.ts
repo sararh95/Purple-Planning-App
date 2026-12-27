@@ -334,6 +334,11 @@ describe('reconcileDraftClosure and actionFitsResult (Rule 9)', () => {
         });
     });
 
+    it('treats a new draft without an action as not chosen, and leaves an old one open', () => {
+        expect(reconcileDraftClosure({ surplusBasis: 'cashflow' }, 300).action).toBeNull();
+        expect(reconcileDraftClosure({}, 300).action).toBeUndefined();
+    });
+
     it('keeps a manual adjustment only when surplusBasis is cashflow and clears old-basis adjustments with notice', () => {
         expect(reconcileDraftClosure(
             { selectedAction: 'rollover', targetGoalId: undefined, adjustedSurplus: 150, surplusBasis: undefined },
@@ -403,9 +408,9 @@ describe('monthClosure persistence of surplusBasis and totalIncome (Rule 9)', ()
         );
     });
 
-    const feb = (carryIn?: number): MonthlyClosure => ({
+    const feb = (carryIn: number): MonthlyClosure => ({
         id: '2026-02', isClosed: true, status: 'finalized', dateClosed: '2026-03-01T00:00:00.000Z', totalIncome: 3000, carryIn,
-        totalSpend: 3200, totalLimit: 500, surplus: 300, surplusBasis: 'cashflow', selectedAction: 'rollover',
+        totalSpend: 3200, totalLimit: 500, surplus: carryIn - 200, surplusBasis: 'cashflow', selectedAction: carryIn < 200 ? 'deduct' : 'rollover',
     });
     const january = (carryAmount: number) => documents.set(`users/${uid}/monthlyClosures/2026-01`,
         makeClosure({ id: '2026-01', surplus: carryAmount, carryAmount, selectedAction: 'rollover', effectsVersion: 1 }));
@@ -422,6 +427,7 @@ describe('monthClosure persistence of surplusBasis and totalIncome (Rule 9)', ()
         expect(txMock.set).toHaveBeenCalledWith(`users/${uid}/monthlyClosures/2026-02`, expect.objectContaining({ carryIn: 500, carryAmount: 300 }));
         documents.clear();
         await expect(finalizeMonthCommand(db, uid, feb(0), 'cmd-5')).resolves.toBeUndefined();
+        expect(txMock.set).toHaveBeenCalledWith(`users/${uid}/monthlyClosures/2026-02`, expect.objectContaining({ carryIn: 0, carryAmount: -200 }));
     });
 
     it('saves a draft without an action when none is chosen, and refuses to close it', async () => {

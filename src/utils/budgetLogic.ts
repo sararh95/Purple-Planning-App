@@ -108,7 +108,8 @@ export const reconcileDraftClosure = (
     const effectiveResult = adjustedSurplus !== null ? adjustedSurplus : calculatedResult;
 
     if (!draft.selectedAction) {
-        return { action: undefined, targetGoalId: draft.targetGoalId || null, adjustedSurplus, adjustmentCleared };
+        // A new draft without an action says: not chosen yet. An old one says nothing, so the open choice stays.
+        return { action: draft.surplusBasis === 'cashflow' ? null : undefined, targetGoalId: draft.targetGoalId || null, adjustedSurplus, adjustmentCleared };
     }
 
     const fits = actionFitsResult(draft.selectedAction, effectiveResult);

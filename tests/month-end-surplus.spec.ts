@@ -144,8 +144,7 @@ test('no income with spending shows missing-income notice and negative Budget la
 
     await page.goto(`/#/budget?month=${current}`);
     await page.getByRole('button', { name: 'Edit Income', exact: true }).click();
-    await expect(page.getByText("Last month's minus, taken off your allowance", { exact: true })).toBeVisible();
-    await expect(page.getByText('-$400.00', { exact: true })).toBeVisible();
+    await expect(page.getByText("Last month's minus, taken off your allowance", { exact: true }).locator('xpath=../../..')).toContainText('-$400.00');
 });
 
 test('closed month keeps its saved result and reopened month uses the new cashflow result', async ({ page, request }) => {

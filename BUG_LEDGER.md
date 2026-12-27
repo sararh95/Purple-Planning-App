@@ -518,6 +518,7 @@ done, it does not belong there.
 | BL-O471 🔓 | Typing 0 on a loan that shows 0 keeps its hidden rest below zero | Review of BL-097, code reading. An overpaid loan shows 0, and `onTransactionWrite` keeps the real value below zero. Typing 0 again writes nothing, so an amount that the trigger adds later comes out too small. Related to BL-O156. |
 | BL-O474 🔓 | A Month End draft forgets the answer "No, it's missing" | Review of BL-103, code reading; it was there before. Choose Rollover, answer that the money is missing, save the draft and open it again: the answer is gone and the full amount is carried. Save the answer with the draft. |
 | BL-O475 🔓 | Month End accepts parts of a cent in Adjust Reality | Review of BL-103, code reading; it was there before. Type 0.004 for a goal: the check sees money, the goal gets nothing, and the month saves 0.004. Round to whole cents before the check. |
+| BL-O476 🔓 | Month End in two windows can still close with an amount that was not reviewed | Review of BL-103, code reading. (1) Window A shows a closed month; window B reopens it and changes the month before; Update Closure in A closes it again with the old amount. (2) The Summary does not show the amount for a goal, so a change that arrives while it is open is not seen. Show the amount for every action, and let Update Closure write nothing. |
 
 ## Coverage notes
 
