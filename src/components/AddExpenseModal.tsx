@@ -4,6 +4,7 @@ import React, { useState, useEffect, useLayoutEffect, useMemo, useRef } from 're
 import { useFinance, WriteResult } from '../context/FinanceContext';
 import { Transaction, Budget, Debt, Subscription, IncomeSource, Account } from '../types';
 import { formatDateForDisplay, getTodayLocalDateString, parseLocalDate } from '../utils/dateUtils';
+import { futureBalanceProblem } from '../utils/futureDate';
 import { formatCurrency, getCurrentMonthId } from '../utils';
 import { dashboardBudgets } from '../utils/dashboardData'; // or '../utils/index' if that's where it is
 import { subscriptionOccurrences } from '../utils/subscriptionUtils';
@@ -139,6 +140,26 @@ export const AddExpenseModal: React.FC<AddExpenseModalProps> = ({ onSave, onCanc
         : transaction?.sourceDebtId ? { kind: 'debt', id: transaction.sourceDebtId } : null);
     const sourceAccountId = paymentSource?.kind === 'account' ? paymentSource.id : undefined;
     const sourceDebtId = paymentSource?.kind === 'debt' ? paymentSource.id : undefined;
+
+    const parsedDraftAmount = parseFloat(amount);
+    const parsedDraftInterest = parseFloat(interestAmount || '0');
+    const draftAmount = Number.isFinite(parsedDraftAmount) ? parsedDraftAmount : transaction?.amount;
+    const futureProblem = futureBalanceProblem({
+        date,
+        type: transaction ? transaction.type : (expenseType === 'income' ? 'income' : 'expense'),
+        amount: draftAmount,
+        principalAmount: transaction?.linkedInstallmentId
+            ? transaction.principalAmount
+            : expenseType === 'debt' && selectedDebt && draftAmount !== undefined
+                ? draftAmount - (Number.isFinite(parsedDraftInterest) ? parsedDraftInterest : 0)
+                : undefined,
+        linkedDebtId: selectedDebt?.id || undefined,
+        linkedPlanId: transaction?.linkedPlanId,
+        linkedInstallmentId: transaction?.linkedInstallmentId,
+        isPlanRefund: transaction?.isPlanRefund,
+        sourceAccountId,
+        sourceDebtId: !transaction && expenseType === 'income' ? undefined : sourceDebtId
+    }, getTodayLocalDateString(), transaction);
 
     /** Liabilities a purchase can be charged to. A loan or a BNPL plan cannot. */
     const chargeableDebts = useMemo(() => debts.filter((d: Debt) => d.type === 'credit_card'), [debts]);
@@ -1035,6 +1056,17 @@ export const AddExpenseModal: React.FC<AddExpenseModalProps> = ({ onSave, onCanc
                                 <div>
                                     <p className="text-xs font-bold text-red-500">Month Locked</p>
                                     <p className="text-[10px] text-red-400/80">You cannot edit records in a closed month.</p>
+                                </div>
+                            </div>
+                        )}
+                        {!isDateLocked && futureProblem && (
+                            <div role="alert" className="mt-2 p-3 bg-red-500/10 border border-red-500/20 rounded-xl flex items-center gap-3 animate-in fade-in slide-in-from-top-2">
+                                <div className="size-8 rounded-lg bg-red-500/20 flex items-center justify-center shrink-0">
+                                    <AlertTriangle size={16} className="text-red-500" />
+                                </div>
+                                <div>
+                                    <p className="text-xs font-bold text-red-500">Future Date</p>
+                                    <p className="text-[10px] text-red-400/80">{futureProblem}</p>
                                 </div>
                             </div>
                         )}
