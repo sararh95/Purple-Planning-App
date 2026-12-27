@@ -518,6 +518,7 @@ done, it does not belong there.
 | BL-O471 🔓 | Typing 0 on a loan that shows 0 keeps its hidden rest below zero | Review of BL-097, code reading. An overpaid loan shows 0, and `onTransactionWrite` keeps the real value below zero. Typing 0 again writes nothing, so an amount that the trigger adds later comes out too small. Related to BL-O156. |
 | BL-O472 🔓 | The server accepts a future-dated row that moves a balance | Left out of BL-102 on purpose. The app refuses such a row before it saves; `firestore.rules` does not. Only an old open tab or a direct write can still make one. A rule must accept the calendar date of every time zone (up to one day after UTC), old rows that are already stored, and loan allocations. |
 | BL-O473 🔓 | Saving an old open edit form can put a removed account back on a row | Review of BL-102, code reading; it was there before. `updateTransaction` compares the edit with the copy in the browser, and the form sends all its links. Tab A takes Checking off a row; tab B, opened earlier, saves a new description and sends Checking again, so the money moves again. Read the row in the same write, or send only what the person changed. |
+| BL-O477 🔓 | A payment to a deleted card cannot be edited | Review of BL-102, code reading; it was there before. The form looks for the card, does not find it and refuses, also when the edit only takes the account off or changes the text. Deleting the row still works. Keep the saved link when the card is gone. |
 
 ## Coverage notes
 
