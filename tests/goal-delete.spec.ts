@@ -75,7 +75,9 @@ test('a reopened month can be closed again after its goal was deleted', async ({
     const now = new Date();
     const month = new Date(now.getFullYear(), now.getMonth() - 1, 1).toLocaleDateString('en-CA').slice(0, 7);
     await data.set('accounts/cash', { id: 'cash', name: 'QA Cash', type: 'checking', balance: 1000 });
-    await data.set('budgets/food', { id: 'food', month, category: 'Food', limit: 50, spent: 0 });
+    await data.set('budgets/food', { id: 'food', month, category: 'Food', limit: 70, spent: 0 });
+    // BL-103: the $50 for the goal is income less spending, not a limit that was not used.
+    await data.set('transactions/paycheck', { id: 'paycheck', date: `${month}-05`, amount: 50, type: 'income', category: 'Salary', description: 'Paycheck' });
     await data.set('goals/trip', goal('trip', 'QA Trip', 150));
     await data.set('goals/house', goal('house', 'QA House', 10));
     await data.set(`monthlyClosures/${month}`, { id: month, isClosed: false, status: 'draft', dateClosed: `${month}-28`, totalSpend: 0, totalLimit: 50, surplus: 50,
