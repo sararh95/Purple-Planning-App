@@ -355,4 +355,40 @@ test('paying a future-due BNPL instalment with a future paymentDate is refused w
         checking: (await data.get('accounts/checking')).balance,
         status: (await data.get('debts/afterpay/bnpl_plans/lamp')).installments[0].status,
     }), { timeout: 45000 }).toEqual({ checking: 960, status: 'paid' });
+
+    // A refund dated later is refused too, and the plan keeps its state.
+    await page.getByRole('button', { name: 'Plan actions for QA Lamp', exact: true }).click();
+    await page.getByRole('button', { name: 'Refund', exact: true }).click();
+    const refund = page.locator('div.fixed.inset-0').filter({ has: page.getByRole('heading', { name: 'Refund Plan', exact: true }) });
+    await refund.locator('input[type="date"]').fill(future);
+    await refund.getByRole('button', { name: 'Refund', exact: true }).click();
+    await expect(page.getByRole('status').filter({ hasText: FUTURE_DEBT_PAYMENT_MESSAGE }).last()).toBeVisible();
+    await expect(refund).toBeVisible();
+    expect(await data.list('transactions')).toHaveLength(1);
+    expect((await data.get('accounts/checking')).balance).toBe(960);
+    expect((await data.get('debts/afterpay/bnpl_plans/lamp')).status).not.toBe('refunded');
+});
+
+test('taking only the account off an old future card payment gives that money back and keeps the payment', async ({ page, request }) => {
+    const data = await seedAccount(page, request, 'two-links', 1000);
+    const future = daysFromToday(5);
+    await data.set('debts/card', { id: 'card', name: 'QA Card', type: 'credit_card', balance: 500, rate: 20, minPayment: 50, creditLimit: 2000 });
+    await data.set('transactions/two-links', {
+        id: 'two-links', type: 'expense', amount: 200, category: 'QA Card', date: future,
+        description: 'Old future card payment', linkedDebtId: 'card', sourceAccountId: 'checking',
+    });
+    const balances = async () => ({ card: (await data.get('debts/card')).balance, checking: (await data.get('accounts/checking')).balance });
+    await expect.poll(balances, { timeout: 45000 }).toEqual({ card: 300, checking: 800 });
+
+    await page.goto('/#/expenses');
+    if (future.slice(0, 7) !== todayString().slice(0, 7)) await moveExpensesMonth(page, 0, 'next');
+    const row = recentRows(page).filter({ has: page.getByText('Old future card payment', { exact: true }) });
+    await row.getByRole('button').click();
+    await row.getByRole('button', { name: 'Edit', exact: true }).click();
+    const dialog = page.getByRole('dialog');
+    await accountField(dialog).selectOption('');
+    await expect(dialog.getByRole('alert')).toHaveCount(0);
+    await dialog.getByRole('button', { name: 'Save Changes', exact: true }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect.poll(balances, { timeout: 45000 }).toEqual({ card: 300, checking: 1000 });
 });

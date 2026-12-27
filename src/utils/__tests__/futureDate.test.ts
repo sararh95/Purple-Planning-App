@@ -110,9 +110,33 @@ describe('futureDate — rule 4: editing stored future rows', () => {
         expect(futureBalanceProblem({ ...storedDebtOnly, linkedDebtId: undefined }, TODAY, storedDebtOnly)).toBeNull();
     });
 
+    it('allows clearing one of two links while the other one stays', () => {
+        expect(futureBalanceProblem({ ...storedDebtPayment, sourceAccountId: undefined }, TODAY, storedDebtPayment)).toBeNull();
+        expect(futureBalanceProblem({ ...storedDebtPayment, linkedDebtId: undefined, principalAmount: undefined }, TODAY, storedDebtPayment)).toBeNull();
+        const paidByCard: FutureBalanceRow = { type: 'expense', date: LATER, amount: 90, linkedDebtId: 'loan-1', sourceDebtId: 'card-1' };
+        expect(futureBalanceProblem({ ...paidByCard, sourceDebtId: undefined, principalAmount: 90 }, TODAY, paidByCard)).toBeNull();
+        // Clearing one link is no way to change the amount or to bring in another account.
+        expect(futureBalanceProblem({ ...storedDebtPayment, sourceAccountId: undefined, amount: 210 }, TODAY, storedDebtPayment)).toBe(FUTURE_DEBT_PAYMENT_MESSAGE);
+        expect(futureBalanceProblem({ ...storedDebtPayment, linkedDebtId: undefined, sourceAccountId: 'savings' }, TODAY, storedDebtPayment)).toBe(FUTURE_EXPENSE_MESSAGE);
+    });
+
+    it('compares amounts in whole cents, as the server does', () => {
+        const stored: FutureBalanceRow = { ...storedExpense, amount: 10.0049999999 };
+        expect(futureBalanceProblem({ ...stored, amount: 10.0050000001 }, TODAY, stored)).toBe(FUTURE_EXPENSE_MESSAGE);
+        expect(futureBalanceProblem({ ...storedExpense, amount: 0.1 + 0.2 }, TODAY, { ...storedExpense, amount: 0.3 })).toBeNull();
+    });
+
+    it('says what to do in the words of the sheet', () => {
+        const start = 'This date is in the future. Saving it now would change your balance today. Choose today or an earlier date';
+        expect(FUTURE_EXPENSE_MESSAGE).toBe(`${start}, choose no account, or add it as an upcoming bill in Subscriptions.`);
+        expect(FUTURE_INCOME_MESSAGE).toBe(`${start}, choose no account, or add it as an expected invoice on the Income page.`);
+        expect(FUTURE_DEBT_PAYMENT_MESSAGE).toBe(`${start}.`);
+    });
+
     it('allows changing only text, category or isRecurring on a stored future row', () => {
         // Non-balance fields are not part of FutureBalanceRow, so the merged balance fields match `before`.
-        expect(futureBalanceProblem({ ...storedExpense }, TODAY, storedExpense)).toBeNull();
+        const text = { category: 'Food', description: 'New words', isRecurring: true };
+        expect(futureBalanceProblem({ ...storedExpense, ...text }, TODAY, storedExpense)).toBeNull();
         expect(futureBalanceProblem({ ...storedDebtPayment }, TODAY, storedDebtPayment)).toBeNull();
     });
 

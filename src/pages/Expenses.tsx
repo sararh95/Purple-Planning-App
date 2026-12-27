@@ -238,7 +238,8 @@ const ExpensesScreen: React.FC = () => {
         setIsAIModalOpen(false);
     };
 
-    const defaultModalDate = useMemo(() => {
+    // Read on every render: a page left open overnight must not keep yesterday.
+    const defaultModalDate = (() => {
         const today = getTodayLocalDateString();
         if (monthKeyOf(selectedMonth) >= today.slice(0, 7)) {
             return today;
@@ -247,7 +248,7 @@ const ExpensesScreen: React.FC = () => {
         const year = selectedMonth.getFullYear();
         const month = String(selectedMonth.getMonth() + 1).padStart(2, '0');
         return `${year}-${month}-01`;
-    }, [selectedMonth]);
+    })();
 
     return (
         <>

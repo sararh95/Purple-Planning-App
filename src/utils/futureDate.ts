@@ -49,30 +49,29 @@ export function movesBalance(row: FutureBalanceRow | null | undefined): boolean 
         || row.isPlanRefund === true;
 }
 
-const sameNumber = (a: number | undefined, b: number | undefined): boolean => {
-    if (a === undefined && b === undefined) return true;
-    if (typeof a !== 'number' || typeof b !== 'number' || !Number.isFinite(a) || !Number.isFinite(b)) return false;
-    return Math.abs(a - b) <= 1e-9;
-};
+/** The server moves whole cents, so two amounts are the same when their cents are. */
+const sameMoney = (a: number | undefined, b: number | undefined): boolean =>
+    a === b || Math.round((a ?? NaN) * 100) === Math.round((b ?? NaN) * 100);
 
 const effectivePrincipal = (row: FutureBalanceRow): number | undefined =>
     row.principalAmount ?? row.amount;
 
-const sameId = (a: string | undefined, b: string | undefined): boolean =>
-    (a || '') === (b || '');
+/** A link may stay or be cleared. Clearing gives its money back; a new or another link moves more. */
+const keptOrCleared = (now: string | undefined, stored: string | undefined): boolean =>
+    !now || now === stored;
 
 function sameStoredFutureBalance(row: FutureBalanceRow, before: FutureBalanceRow, today: string): boolean {
     if (!before.date || !ISO_DATE_RE.test(before.date) || before.date <= today) return false;
     if (!movesBalance(before)) return false;
     return row.date === before.date
         && (row.type || '') === (before.type || '')
-        && sameNumber(row.amount, before.amount)
-        && sameNumber(effectivePrincipal(row), effectivePrincipal(before))
-        && sameId(row.sourceAccountId, before.sourceAccountId)
-        && sameId(row.sourceDebtId, before.sourceDebtId)
-        && sameId(row.linkedDebtId, before.linkedDebtId)
-        && sameId(row.linkedPlanId, before.linkedPlanId)
-        && sameId(row.linkedInstallmentId, before.linkedInstallmentId)
+        && sameMoney(row.amount, before.amount)
+        && (!row.linkedDebtId || sameMoney(effectivePrincipal(row), effectivePrincipal(before)))
+        && keptOrCleared(row.sourceAccountId, before.sourceAccountId)
+        && keptOrCleared(row.sourceDebtId, before.sourceDebtId)
+        && keptOrCleared(row.linkedDebtId, before.linkedDebtId)
+        && keptOrCleared(row.linkedPlanId, before.linkedPlanId)
+        && keptOrCleared(row.linkedInstallmentId, before.linkedInstallmentId)
         && Boolean(row.isPlanRefund) === Boolean(before.isPlanRefund);
 }
 
