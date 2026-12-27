@@ -24,6 +24,7 @@ import {
 } from '../schemas/finance.schemas';
 import { formatCurrency } from '../utils';
 import { parseLocalDate, getTodayLocalDateString, getMonthDateRange, formatLocalDateString, getCurrentMonthId } from '../utils/dateUtils';
+import { futureBalanceProblem } from '../utils/futureDate';
 import { resolveBudgetDocumentId, encodeIdSegment } from '../utils/budgetId';
 import { calculateAccruedInterest } from '../utils/debtCalculations';
 import { allocationMonths, loanAllocationPlan } from '../utils/loanAllocation';
@@ -63,7 +64,7 @@ type PayerField = 'sourceAccountId' | 'sourceDebtId';
  */
 export type WriteResult =
     | { ok: true }
-    | { ok: false; reason: 'month-locked' | 'write-failed' | 'not-found' };
+    | { ok: false; reason: 'month-locked' | 'future-date' | 'write-failed' | 'not-found' };
 
 export interface BudgetIncomeBasis { incomeSource: 'current' | 'average' | 'lowest'; manualIncome: number | null; }
 
@@ -697,6 +698,11 @@ const FinanceSession: React.FC<{ children: ReactNode }> = ({ children }) => {
             toast.error("Cannot add transaction to a closed month.");
             return { ok: false, reason: 'month-locked' };
         }
+        const futureProblem = futureBalanceProblem(transaction, getTodayLocalDateString());
+        if (futureProblem) {
+            toast.error(futureProblem);
+            return { ok: false, reason: 'future-date' };
+        }
         const newTransaction = { ...transaction, id: transactionId ?? crypto.randomUUID() };
         // Optimistic UI updates are handled by the snapshot listener automatically.
         // This MUST stay awaited: callers below undo nothing, they simply decline
@@ -732,6 +738,11 @@ const FinanceSession: React.FC<{ children: ReactNode }> = ({ children }) => {
             if (updates.date && isMonthLocked(updates.date)) {
                 toast.error("Cannot move transaction to a closed month.");
                 return { ok: false, reason: 'month-locked' };
+            }
+            const futureProblem = futureBalanceProblem(next, getTodayLocalDateString(), existing);
+            if (futureProblem) {
+                toast.error(futureProblem);
+                return { ok: false, reason: 'future-date' };
             }
 
             // FIXED: Use patchData to prevent overwriting concurrent updates
@@ -1155,6 +1166,11 @@ const FinanceSession: React.FC<{ children: ReactNode }> = ({ children }) => {
             toast.error('Cannot add transaction to a closed month.');
             return { ok: false, reason: 'month-locked' };
         }
+        const futureProblem = futureBalanceProblem({ type: 'income', date, sourceAccountId }, getTodayLocalDateString());
+        if (futureProblem) {
+            toast.error(futureProblem);
+            return { ok: false, reason: 'future-date' };
+        }
         const source = incomeSources.find(s => s.id === sourceId);
         try {
             const row = JSON.parse(JSON.stringify(transactionSchema.parse({
@@ -1232,6 +1248,11 @@ const FinanceSession: React.FC<{ children: ReactNode }> = ({ children }) => {
         if (isMonthLocked(date)) {
             toast.error('Cannot add transaction to a closed month.');
             return { ok: false, reason: 'month-locked' };
+        }
+        const futureProblem = futureBalanceProblem({ type: 'income', date, sourceAccountId }, getTodayLocalDateString());
+        if (futureProblem) {
+            toast.error(futureProblem);
+            return { ok: false, reason: 'future-date' };
         }
         try {
             const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify([sourceId, invoiceId])));
@@ -1530,6 +1551,14 @@ const FinanceSession: React.FC<{ children: ReactNode }> = ({ children }) => {
             toast.error('Cannot add transaction to a closed month.');
             return { ok: false, reason: 'month-locked' };
         }
+        const futureProblem = futureBalanceProblem(
+            { type: 'expense', date, linkedDebtId: debtId, sourceAccountId, sourceDebtId },
+            getTodayLocalDateString()
+        );
+        if (futureProblem) {
+            toast.error(futureProblem);
+            return { ok: false, reason: 'future-date' };
+        }
         try {
             const id = await bnplPaymentId(debtId, planId, installmentId);
             const planRef = doc(db, 'users', user.uid, 'debts', debtId, 'bnpl_plans', planId);
@@ -1579,6 +1608,14 @@ const FinanceSession: React.FC<{ children: ReactNode }> = ({ children }) => {
         if (isMonthLocked(date)) {
             toast.error('Cannot add transaction to a closed month.');
             return { ok: false, reason: 'month-locked' };
+        }
+        const futureProblem = futureBalanceProblem(
+            { date, linkedDebtId: debtId, isPlanRefund: true },
+            getTodayLocalDateString()
+        );
+        if (futureProblem) {
+            toast.error(futureProblem);
+            return { ok: false, reason: 'future-date' };
         }
         try {
             const planRef = doc(db, 'users', user.uid, 'debts', debtId, 'bnpl_plans', planId);
@@ -2017,6 +2054,14 @@ const FinanceSession: React.FC<{ children: ReactNode }> = ({ children }) => {
         // Otherwise explicit-link priority drops it or gives it to another week.
         // Only link metadata changes; the existing expense and cash stay intact.
         if (isMonthLocked(date)) { toast.error('Cannot add transaction to a closed month.'); return; }
+        const futureProblem = futureBalanceProblem(
+            { type: 'expense', date, sourceAccountId, sourceDebtId },
+            getTodayLocalDateString()
+        );
+        if (futureProblem) {
+            toast.error(futureProblem);
+            return;
+        }
         for (const payment of status!.payments.filter(payment => !payment.linkedSubscriptionDate)) {
             const linked = await updateTransaction(payment.id, { linkedSubscriptionId: subscription.id, linkedSubscriptionDate: date });
             if (!linked.ok) return;
