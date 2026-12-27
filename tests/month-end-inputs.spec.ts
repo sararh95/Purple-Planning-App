@@ -340,7 +340,7 @@ test('MF-3 loading a legacy draft without an action keeps the current choice and
     const { selectedAction: _omitted, ...legacyDraft } = draft(175);
     await data.set(closurePath, legacyDraft);
     await expect(wizard(page).getByRole('heading', { name: `Preparing ${previousName}` })).toBeVisible();
-    await expect(wizard(page).getByText(/left \(income less spending\)\. Confirm the amount/)).toContainText('$175.00');
+    await expect(wizard(page).getByText(/left \(the amount you typed\)\. Confirm the amount/)).toContainText('$175.00');
     expect(await wizard(page).getByText(/Zero Carry/).isVisible(), 'A legacy draft with no action keeps Zero Carry').toBe(true);
     await confirm(page).click();
     expect(await finalized(data)).toMatchObject({ selectedAction: 'rollover', surplus: 0, carryAmount: 0 });

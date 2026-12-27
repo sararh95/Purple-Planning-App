@@ -16,6 +16,7 @@ const current = monthId(currentDate);
 const twoMonthsAgoLabel = monthLabel(twoMonthsAgoDate);
 const previousLabel = monthLabel(previousDate);
 
+const amountBox = (page: Page) => page.getByText('AMOUNT TO ALLOCATE', { exact: true }).locator('..').getByRole('textbox');
 const wizard = (page: Page) => page.locator('fieldset').filter({
     has: page.getByRole('heading', { name: new RegExp(previousLabel) }),
 });
@@ -168,6 +169,19 @@ test('closed month keeps its saved result and reopened month uses the new cashfl
     await expect(wizard(page).getByText('Saved Result', { exact: true }).locator('xpath=following-sibling::div[1]')).toHaveText('+$750.00');
     await expect(wizard(page).getByText('Carried to next month: $750.00', { exact: true })).toBeVisible();
 
+    // A changed amount on a closed month is refused with a reason, not accepted and forgotten.
+    const back = wizard(page).getByRole('button', { name: /Back$/ });
+    await back.click();
+    await expect(wizard(page).getByText('AI Budget Prep')).toBeVisible();
+    await back.click();
+    await wizard(page).getByRole('button', { name: /Adjust Reality/ }).click();
+    await amountBox(page).fill('100');
+    await wizard(page).getByRole('button', { name: 'Next: Prepare Budgets' }).click();
+    await wizard(page).getByRole('button', { name: 'Create & Review' }).click();
+    await wizard(page).getByRole('button', { name: 'Update Closure' }).click();
+    await expect(wizard(page).getByRole('alert').filter({ hasText: 'This month is closed. Reopen it before you change the amount.' })).toBeVisible();
+    expect(await data.get(`monthlyClosures/${previous}`)).toMatchObject({ status: 'finalized', surplus: 750, carryAmount: 750 });
+
     await wizard(page).getByRole('button', { name: /Reopen Month/ }).click();
     await expect(page.getByRole('button', { name: /Resume Month End/ })).toBeVisible();
 
@@ -206,16 +220,58 @@ test('draft clears a wrong-sign action and an old-basis manual adjustment with n
     await openPreviousMonthHealth(page);
 
     await expect(wizard(page).getByText('Income less spending', { exact: true }).locator('xpath=following-sibling::div[1]')).toHaveText('-$300.00');
-    await expect(wizard(page).getByText("Your saved adjustment was cleared because this month's result now uses income less spending.", { exact: true })).toBeVisible();
+    await expect(page.getByText("Your saved adjustment was cleared because this month's result now uses income less spending.", { exact: true })).toBeVisible();
     await expect(wizard(page).getByRole('button', { name: /Adjust Reality/ })).toBeVisible();
 
     await wizard(page).getByRole('button', { name: 'Next: Prepare Budgets' }).click();
     await wizard(page).getByRole('button', { name: 'Create & Review' }).click();
     await wizard(page).getByRole('button', { name: /Confirm & Close Month/ }).click();
     await expect(wizard(page).getByRole('alert').filter({ hasText: 'Choose what to do with the leftover money first.' })).toBeVisible();
+    await expect(wizard(page).getByText('You have not chosen what to do with this amount.')).toBeVisible();
+
+    // The draft does not choose for her either.
+    await wizard(page).getByRole('button', { name: 'Save Draft' }).click();
+    await expect.poll(async () => (await data.get(`monthlyClosures/${previous}`)).surplus).toBe(-300);
+    expect(await data.get(`monthlyClosures/${previous}`)).not.toHaveProperty('selectedAction');
 });
 
-test('Emergency Dip preview matches next month Budget starting balance', async ({ page, request }) => {
+test('a typed amount is what is left, and a save of another month does not wipe it', async ({ page, request }) => {
+    test.setTimeout(90000);
+    await signUp(page, 'surplus-typed-amount');
+    const data = await financeEmulator(page, request);
+    const closure = (id: string, more: object) => ({ id, dateClosed: new Date().toISOString(), totalSpend: 0, totalLimit: 0, surplus: 500, selectedAction: 'rollover', ...more });
+    const closed = { isClosed: true, status: 'finalized', carryAmount: 500, effectsVersion: 1 };
+
+    await data.set('budgets/food', { id: 'food', month: previous, category: 'Food', limit: 800, spent: 0, type: 'need' });
+    await data.set('transactions/paycheck', { id: 'paycheck', date: `${previous}-05`, amount: 3000, type: 'income', category: 'Salary', description: 'Paycheck' });
+    await data.set('transactions/bills', { id: 'bills', date: `${previous}-15`, amount: 3200, type: 'expense', category: 'Food', description: 'Bills' });
+    await data.set(`monthlyClosures/${twoMonthsAgo}`, closure(twoMonthsAgo, closed));
+    await data.set(`monthlyClosures/${previous}`, closure(previous, { isClosed: false, status: 'draft', surplus: 300, surplusBasis: 'cashflow' }));
+
+    await openPreviousMonthHealth(page);
+    const left = wizard(page).getByText('Left to carry', { exact: true }).locator('xpath=following-sibling::div[1]');
+    await expect(left).toHaveText('+$300.00');
+    await wizard(page).getByRole('button', { name: /Adjust Reality/ }).click();
+    await amountBox(page).fill('80');
+    await expect(left).toHaveText('+$80.00');
+    await expect(wizard(page).getByText('Your adjustment', { exact: true }).locator('xpath=following-sibling::span[1]')).toHaveText('-$220.00');
+
+    // Another window changes the month before. The new carry on this screen shows that the save arrived.
+    await data.set(`monthlyClosures/${twoMonthsAgo}`, closure(twoMonthsAgo, { ...closed, surplus: 400, carryAmount: 400 }));
+    await expect(wizard(page).getByText(/^Carried in from /).locator('xpath=following-sibling::span[1]')).toHaveText('+$400.00');
+    await expect(amountBox(page)).toHaveValue('80');
+    await expect(left).toHaveText('+$80.00');
+
+    await wizard(page).getByRole('button', { name: /Rollover Surplus/ }).click();
+    await wizard(page).getByRole('button', { name: 'Next: Prepare Budgets' }).click();
+    await wizard(page).getByRole('button', { name: 'Create & Review' }).click();
+    await expect(wizard(page).getByText('You have $80.00 left (the amount you typed).')).toBeVisible();
+    await wizard(page).getByRole('button', { name: /Confirm & Close Month/ }).click();
+    await expect.poll(async () => (await data.get(`monthlyClosures/${previous}`)).status).toBe('finalized');
+    expect(await data.get(`monthlyClosures/${previous}`)).toMatchObject({ surplus: 80, carryAmount: 80, carryIn: 400 });
+});
+
+test('an Emergency Dip takes money from the next month only when it is spent', async ({ page, request }) => {
     test.setTimeout(90000);
     await signUp(page, 'surplus-dip-preview');
     const data = await financeEmulator(page, request);
@@ -232,11 +288,14 @@ test('Emergency Dip preview matches next month Budget starting balance', async (
     await page.getByRole('button', { name: /Get Emergency Funds/ }).click();
     await page.getByPlaceholder('0.00').fill('200');
 
-    const projection = page.getByText("Next Month's Starting Balance", { exact: true }).locator('..');
-    await expect(projection).toContainText('$3,500.00');
-    await expect(projection).toContainText('$3,300.00');
+    await expect(page.getByText("Next Month's Starting Balance", { exact: true })).toHaveCount(0);
+    await expect(page.getByText('if you spend it all', { exact: true }).locator('..')).toContainText('-$200.00');
+    await page.getByRole('button', { name: 'Confirm Dip', exact: true }).click();
+    await expect.poll(async () => (await data.list('transactions')).filter(row => row.category === 'Emergency Dip').length).toBe(1);
 
-    await page.getByRole('button', { name: 'Cancel', exact: true }).click();
     await page.getByRole('button', { name: 'chevron_right' }).click();
-    await expect(page.getByText('Total Income', { exact: true }).locator('..').getByRole('heading')).toHaveText('$3,500.00');
+    const nextIncome = page.getByText('Total Income', { exact: true }).locator('..').getByRole('heading');
+    await expect(nextIncome).toHaveText('$3,500.00');
+    await data.set('transactions/dip-spent', { id: 'dip-spent', date: `${current}-11`, amount: 200, type: 'expense', category: 'Groceries', description: 'Spent the dip' });
+    await expect(nextIncome).toHaveText('$3,300.00');
 });

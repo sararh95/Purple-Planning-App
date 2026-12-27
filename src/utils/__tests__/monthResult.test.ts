@@ -5,7 +5,6 @@ import {
     calculateMonthResult,
     calculateRollover,
     isLegacyMonthCarry,
-    previewEmergencyDipNextMonth,
     previousMonthId,
     reconcileDraftClosure,
 } from '../budgetLogic';
@@ -358,53 +357,16 @@ describe('reconcileDraftClosure and actionFitsResult (Rule 9)', () => {
     });
 });
 
-describe('previewEmergencyDipNextMonth (Rule 11)', () => {
-    it('uses next month income plus current month rollover and excludes legacy carry rows', () => {
+describe('Emergency Dip and the next month (Rule 11)', () => {
+    it('takes nothing from the next month until the dip is spent', () => {
         const rows = [
             makeTx({ id: 'jan-in', type: 'income', amount: 3000, category: 'Salary', date: '2026-01-05' }),
             makeTx({ id: 'jan-out', type: 'expense', amount: 2500, category: 'Groceries', date: '2026-01-12' }),
-            makeTx({ id: 'jan-dip', type: 'income', amount: 100, category: 'Emergency Dip', date: '2026-01-01' }),
-            makeTx({ id: 'feb-in', type: 'income', amount: 3000, category: 'Salary', date: '2026-02-05' }),
-            makeTx({ id: 'feb-old', type: 'income', amount: 500, category: 'Rollover Surplus', description: 'Surplus from January 2026', date: '2026-02-01' }),
         ];
-
-        // Budget for Feb shows 3,000 + 500 rollover = 3,500 (not subtracting unspent jan-dip, not counting feb-old).
-        // Spending a new $200 dip in Jan reduces Feb rollover from +500 to +300 -> $3,300.
-        const preview = previewEmergencyDipNextMonth(rows, '2026-01', 200);
-        expect(preview).toEqual({
-            beforeCents: 350000,
-            afterCents: 330000,
-            rolloverCents: 50000,
-            nextIncomeCents: 300000,
-        });
-
-        // Verify exact agreement with calculateRollover after spending the $200 dip.
-        const afterSpendRows = [...rows, makeTx({ id: 'dip-spend', type: 'expense', amount: 200, date: '2026-01-20' })];
-        const actualFebIncome = calculateMonthResult(afterSpendRows, '2026-02').incomeCents / 100;
-        const actualFebRollover = calculateRollover(afterSpendRows, '2026-02');
-        expect(actualFebIncome + actualFebRollover).toBe(preview.afterCents / 100);
-    });
-
-    it('handles December to January and respects a frozen v1 carry on the selected month', () => {
-        const rows = [
-            makeTx({ id: 'dec-in', type: 'income', amount: 2000, category: 'Salary', date: '2025-12-05' }),
-            makeTx({ id: 'dec-out', type: 'expense', amount: 2300, category: 'Living', date: '2025-12-10' }),
-            makeTx({ id: 'jan-in', type: 'income', amount: 2500, category: 'Salary', date: '2026-01-05' }),
-        ];
-        expect(previewEmergencyDipNextMonth(rows, '2025-12', 150)).toEqual({
-            beforeCents: 220000,
-            afterCents: 205000,
-            rolloverCents: -30000,
-            nextIncomeCents: 250000,
-        });
-
-        const decFrozen = makeClosure({ id: '2025-12', surplus: -100, carryAmount: -100, selectedAction: 'deduct', effectsVersion: 1 });
-        expect(previewEmergencyDipNextMonth(rows, '2025-12', 150, [decFrozen])).toEqual({
-            beforeCents: 240000,
-            afterCents: 240000,
-            rolloverCents: -10000,
-            nextIncomeCents: 250000,
-        });
+        const dip = makeTx({ id: 'jan-dip', type: 'income', amount: 200, category: 'Emergency Dip', date: '2026-01-01' });
+        const spent = makeTx({ id: 'dip-spend', type: 'expense', amount: 200, date: '2026-01-20' });
+        expect(calculateRollover([...rows, dip], '2026-02')).toBe(500);
+        expect(calculateRollover([...rows, dip, spent], '2026-02')).toBe(300);
     });
 });
 
@@ -439,6 +401,34 @@ describe('monthClosure persistence of surplusBasis and totalIncome (Rule 9)', ()
             `users/${uid}/monthlyClosures/2025-11`,
             expect.objectContaining({ totalIncome: 3000, surplusBasis: 'cashflow', status: 'finalized', carryAmount: 500 }),
         );
+    });
+
+    const feb = (carryIn?: number): MonthlyClosure => ({
+        id: '2026-02', isClosed: true, status: 'finalized', dateClosed: '2026-03-01T00:00:00.000Z', totalIncome: 3000, carryIn,
+        totalSpend: 3200, totalLimit: 500, surplus: 300, surplusBasis: 'cashflow', selectedAction: 'rollover',
+    });
+    const january = (carryAmount: number) => documents.set(`users/${uid}/monthlyClosures/2026-01`,
+        makeClosure({ id: '2026-01', surplus: carryAmount, carryAmount, selectedAction: 'rollover', effectsVersion: 1 }));
+
+    it('refuses a close when the month before now carries another amount', async () => {
+        january(100);
+        await expect(finalizeMonthCommand(db, uid, feb(500), 'cmd-3')).rejects.toThrow('The month before changed in another window.');
+        expect(txMock.set).not.toHaveBeenCalled();
+    });
+
+    it('closes when the month before still carries the amount on the screen, or was never closed', async () => {
+        january(500);
+        await expect(finalizeMonthCommand(db, uid, feb(500), 'cmd-4')).resolves.toBeUndefined();
+        expect(txMock.set).toHaveBeenCalledWith(`users/${uid}/monthlyClosures/2026-02`, expect.objectContaining({ carryIn: 500, carryAmount: 300 }));
+        documents.clear();
+        await expect(finalizeMonthCommand(db, uid, feb(0), 'cmd-5')).resolves.toBeUndefined();
+    });
+
+    it('saves a draft without an action when none is chosen, and refuses to close it', async () => {
+        const open = { ...feb(0), isClosed: false, status: 'draft' as const, selectedAction: undefined };
+        await expect(saveMonthDraftCommand(db, uid, open)).resolves.toBeUndefined();
+        expect(txMock.set.mock.calls[0][1]).not.toHaveProperty('selectedAction');
+        await expect(finalizeMonthCommand(db, uid, open, 'cmd-6')).rejects.toThrow('Check the month, amount and selected goal.');
     });
 
     it('rejects non-finite totalIncome or unknown surplusBasis', async () => {

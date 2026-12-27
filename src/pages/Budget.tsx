@@ -1,5 +1,5 @@
 import React, { useState, useMemo } from 'react';
-import { calculate503020, getEnvelopeStatus, calculateRollover, calculateMonthResult, isLegacyMonthCarry, previewEmergencyDipNextMonth } from '../utils/budgetLogic';
+import { calculate503020, getEnvelopeStatus, calculateRollover, calculateMonthResult, isLegacyMonthCarry } from '../utils/budgetLogic';
 import { computeIncomeWindow } from '../utils/incomeWindow';
 import { budgetDebtAllocations } from '../utils/budgetDebtAllocations';
 import { dashboardBudgets } from '../utils/dashboardData';
@@ -1659,7 +1659,7 @@ const BudgetScreen: React.FC = () => {
                             <div className="mb-6 bg-amber-50 dark:bg-amber-900/10 p-4 rounded-xl border border-amber-100 dark:border-amber-500/20">
                                 <p className="text-sm text-[var(--color-text-main)]/80 leading-relaxed">
                                     You are about to add funds to <b className="text-[var(--color-text-main)]">{currentMonthLabel}</b>.
-                                    This amount will be treated as a loan and deducted from next month's rollover.
+                                    What you spend of it leaves less money for next month.
                                 </p>
                             </div>
 
@@ -1680,42 +1680,9 @@ const BudgetScreen: React.FC = () => {
                                         })()} Impact
                                     </p>
                                     <p className="text-lg font-bold text-red-600 dark:text-red-400">-{formatCurrency(parseFloat(emergencyAmount) || 0)}</p>
+                                    <p className="text-xs text-red-600 dark:text-red-400">if you spend it all</p>
                                 </div>
                             </div>
-
-                            {/* Next Month Projection */}
-                            {(() => {
-                                const amount = parseFloat(emergencyAmount) || 0;
-                                const preview = previewEmergencyDipNextMonth(
-                                    transactions,
-                                    selectedMonth,
-                                    amount,
-                                    monthlyClosures,
-                                    spendingDebts
-                                );
-
-                                if (preview.beforeCents !== 0 || amount > 0) {
-                                    return (
-                                        <div className="mb-6 p-4 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-[var(--color-surface-border)]">
-                                            <p className="text-xs font-bold text-[var(--color-text-muted)] uppercase mb-2">
-                                                Next Month's Starting Balance
-                                            </p>
-                                            <div className="flex items-center justify-between">
-                                                <span className="text-[var(--color-text-muted)] line-through text-sm">{formatCurrency(preview.beforeCents / 100)}</span>
-                                                <span className="material-symbols-outlined text-[var(--color-text-muted)] text-sm">arrow_forward</span>
-                                                <span className="font-bold text-[var(--color-text-main)] text-lg">
-                                                    {formatCurrency(preview.afterCents / 100)}
-                                                </span>
-                                            </div>
-                                            <p className="text-xs text-[var(--color-text-muted)] mt-2 flex items-center gap-1">
-                                                <span className="material-symbols-outlined text-[12px]">info</span>
-                                                Based on next month&apos;s income plus this month&apos;s carry ({formatCurrency(preview.rolloverCents / 100)}); spending the dip reduces next month&apos;s carry.
-                                            </p>
-                                        </div>
-                                    );
-                                }
-                                return null;
-                            })()}
 
                             <label className="block text-xs font-bold uppercase tracking-wider text-[var(--color-text-muted)] mb-2">
                                 Amount to Dip

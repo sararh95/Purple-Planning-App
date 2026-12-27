@@ -285,12 +285,15 @@ export interface MonthlyClosure {
     status?: 'open' | 'draft' | 'finalized'; // New Status
     dateClosed: string; // ISO Date of actual closing
     totalIncome?: number;
+    /** Money the month before had passed on when this result was worked out. */
+    carryIn?: number;
     totalSpend: number;
     totalLimit: number; // The "Stipend" / Total Budget Limit
     surplus: number; // Positive = Surplus, Negative = Deficit
     surplusBasis?: 'cashflow';
     adjustedSurplus?: number; // User override for actual cash on hand
-    selectedAction: 'rollover' | 'debt' | 'deduct' | 'savings' | 'sinking_fund'; // Added sinking_fund
+    /** A draft may have none yet. Closing always needs one. */
+    selectedAction?: 'rollover' | 'debt' | 'deduct' | 'savings' | 'sinking_fund';
     targetGoalId?: string;
     /** Last applied earmark survives reopening; a subsequent close applies only its delta. */
     appliedGoal?: { id: string; amount: number } | null;

@@ -70,7 +70,7 @@ test('two-tab month close earmarks once and reclose preserves cash through reloa
     await page.getByRole('button', { name: /Review Closed Month/ }).click();
     await page.getByRole('button', { name: /Reopen Month/ }).click();
     await expect(page.getByRole('button', { name: /Resume Month End/ })).toBeVisible();
-    await data.set('budgets/month-budget', { id: 'month-budget', month, category: 'Food', limit: 75, spent: 0 });
+    await data.set('budgets/month-budget', { id: 'month-budget', month, category: 'Food', limit: 90, spent: 0 });
     await data.set('transactions/month-income', { id: 'month-income', date: `${month}-10`, amount: 75, type: 'income', category: 'Salary', description: 'Paycheck' });
     await data.set('goals/goal', { id: 'goal', name: 'Closing goal', targetAmount: 1000, savedAmount: 175, type: 'short-term' });
     await prepare(page, 'goal', { skipGoto: true });
