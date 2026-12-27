@@ -8,9 +8,8 @@ import { analyzeBudgetHealth, BudgetInsight, suggestCategories, CategorySuggesti
 import toast from 'react-hot-toast';
 import { dashboardBudgets } from '../../utils/dashboardData';
 import { cashAvailability } from '../../utils/cashAvailability';
-import { monthKeyOf, normaliseCategory, spendContribution, transactionMatchesBudget } from '../../../functions/src/budgetMatching';
-import { isLegacyMonthCarry } from '../../utils/budgetLogic';
-import { cardPaymentBreakdown } from '../../utils/spendingTotals';
+import { monthKeyOf, normaliseCategory } from '../../../functions/src/budgetMatching';
+import { actionFitsResult, calculateMonthResult, reconcileDraftClosure } from '../../utils/budgetLogic';
 import { budgetDocId } from '../../utils/budgetId';
 import { budgetCreateProblem } from '../../utils/budgetDuplicate';
 import { carryFor, closeChoiceProblem, missingMoneyAfterActionChange, parseMoneyInput } from '../../utils/monthEndRules';
@@ -66,6 +65,7 @@ const MonthEndWizard: React.FC<MonthEndWizardProps> = ({ month, onClose }) => {
     /** A fund that was deleted counts as not chosen. */
     const targetFundId = sinkingFunds.some(fund => fund.id === targetSinkingFundId) ? targetSinkingFundId : null;
     const [adjustmentInput, setAdjustmentInput] = useState<string | number | null>(null);
+    const [draftAdjustmentCleared, setDraftAdjustmentCleared] = useState(false);
     const [isEditingVariance, setIsEditingVariance] = useState(false);
     const [closeProblem, setCloseProblem] = useState<string | null>(null);
 
@@ -96,6 +96,7 @@ const MonthEndWizard: React.FC<MonthEndWizardProps> = ({ month, onClose }) => {
 
     // Formatting Helpers
     const monthName = month.toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+    const previousMonthName = new Date(month.getFullYear(), month.getMonth() - 1, 1).toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
     const startOfMonth = new Date(month.getFullYear(), month.getMonth(), 1); // Local
     const endOfMonth = new Date(month.getFullYear(), month.getMonth() + 1, 0); // Local end
 
@@ -111,19 +112,6 @@ const MonthEndWizard: React.FC<MonthEndWizardProps> = ({ month, onClose }) => {
         && adjustmentInput.trim() !== ''
         && adjustedVariance === null;
     const hasAdjustment = adjustedVariance !== null || hasInvalidAdjustment;
-
-    // Initialize state from existing closure if available
-    React.useEffect(() => {
-        if (existingClosure) {
-            if (existingClosure.selectedAction) chooseVarianceAction(existingClosure.selectedAction);
-            setTargetSinkingFundId(existingClosure.targetGoalId || null);
-            if (existingClosure.adjustedSurplus !== undefined) setAdjustmentInput(existingClosure.adjustedSurplus);
-
-            if (isClosed) {
-                setStep('summary');
-            }
-        }
-    }, [existingClosure, isClosed, chooseVarianceAction]);
 
     // --- STEP 1: RECONCILIATION DATA ---
     const problemTransactions = useMemo(() => {
@@ -175,18 +163,65 @@ const MonthEndWizard: React.FC<MonthEndWizardProps> = ({ month, onClose }) => {
     const [tempDueDate, setTempDueDate] = useState<string>(''); // Store as string for input
 
     // --- STEP 3: FINANCIAL HEALTH DATA ---
-    // --- STEP 3: FINANCIAL HEALTH DATA ---
     const closingBudgets = useMemo(() => dashboardBudgets(budgets, transactions, closureId, getCurrentMonthId()), [budgets, transactions, closureId]);
     const totalLimit = closingBudgets.reduce((sum, budget) => sum + Math.round(budget.limit * 100), 0) / 100;
-    const totalSpend = useMemo(() => transactions.filter(row => row.date.slice(0, 7) === closureId && !isLegacyMonthCarry(row) && (row.type === 'expense' || closingBudgets.some(budget => transactionMatchesBudget(row, budget))))
-        .reduce((sum, row) => sum + (cardPaymentBreakdown(row, spendingDebts)?.spendingCents ?? Math.round(spendContribution(row) * 100)), 0) / 100,
-        [transactions, spendingDebts, closureId, closingBudgets]);
-    const variance = Math.round((totalLimit - totalSpend) * 100) / 100;
+    const monthResult = useMemo(
+        () => calculateMonthResult(transactions, closureId, monthlyClosures, spendingDebts),
+        [transactions, closureId, monthlyClosures, spendingDebts],
+    );
+    const totalIncome = monthResult.incomeCents / 100;
+    const totalSpend = monthResult.spendingCents / 100;
+    const netResult = monthResult.netCents / 100;
+    const carryIn = monthResult.carryInCents / 100;
+    const leftToCarry = monthResult.leftToCarryCents / 100;
+    const hasCarryIn = monthResult.carryInCents !== 0;
+
+    const displayTotalIncome = isClosed && existingClosure ? existingClosure.totalIncome : totalIncome;
+    const displayTotalSpend = isClosed && existingClosure ? existingClosure.totalSpend : totalSpend;
+    const displayTotalLimit = isClosed && existingClosure ? existingClosure.totalLimit : totalLimit;
+    const variance = isClosed && existingClosure ? existingClosure.surplus : leftToCarry;
+    const budgetDiffCents = Math.round(displayTotalSpend * 100) - Math.round(displayTotalLimit * 100);
+    const budgetLimitSummary = budgetDiffCents > 0
+        ? `Budget limits ${formatCurrency(displayTotalLimit)}, over by ${formatCurrency(budgetDiffCents / 100)}`
+        : `Budget limits ${formatCurrency(displayTotalLimit)}, under by ${formatCurrency(Math.abs(budgetDiffCents) / 100)}`;
     const pendingBills = useMemo(() => cashAvailability({ accounts: [], debts: [], goals: [], bnplPlans: [], subscriptions, transactions, today: month }).unpaidBills,
         [subscriptions, transactions, month]);
 
     const effectiveVariance = adjustedVariance !== null ? adjustedVariance : variance;
     const projectedVariance = effectiveVariance - pendingBills;
+
+    const leftToCarryRef = React.useRef(leftToCarry);
+    leftToCarryRef.current = leftToCarry;
+
+    // Initialize state from existing closure if available
+    React.useEffect(() => {
+        if (!existingClosure) return;
+
+        if (isClosed) {
+            if (existingClosure.selectedAction) chooseVarianceAction(existingClosure.selectedAction);
+            setTargetSinkingFundId(existingClosure.targetGoalId || null);
+            setAdjustmentInput(existingClosure.adjustedSurplus !== undefined ? existingClosure.adjustedSurplus : null);
+            setDraftAdjustmentCleared(false);
+            setStep('summary');
+            return;
+        }
+
+        const reconciled = reconcileDraftClosure(existingClosure, leftToCarryRef.current);
+        if (reconciled.action !== undefined) {
+            chooseVarianceAction(reconciled.action);
+        }
+        setTargetSinkingFundId(reconciled.targetGoalId);
+        setAdjustmentInput(reconciled.adjustedSurplus);
+        setDraftAdjustmentCleared(reconciled.adjustmentCleared);
+    }, [existingClosure, isClosed, chooseVarianceAction]);
+
+    // Clear any selected action that does not fit the sign of the current result
+    React.useEffect(() => {
+        if (!isClosed && selectedVarianceAction && !actionFitsResult(selectedVarianceAction, effectiveVariance)) {
+            chooseVarianceAction(null);
+            setTargetSinkingFundId(null);
+        }
+    }, [isClosed, selectedVarianceAction, effectiveVariance, chooseVarianceAction]);
 
     // --- HANDLERS ---
     const handleUpdateCategory = async (txId: string, newCategory: string) => {
@@ -265,17 +300,20 @@ const MonthEndWizard: React.FC<MonthEndWizardProps> = ({ month, onClose }) => {
             isClosed: false,
             status: 'draft',
             dateClosed: new Date().toISOString(),
+            totalIncome,
             totalSpend,
             totalLimit,
             surplus: effectiveVariance,
+            surplusBasis: 'cashflow',
             adjustedSurplus: adjustedVariance !== null ? adjustedVariance : undefined,
-            selectedAction: selectedVarianceAction || 'rollover',
+            selectedAction: selectedVarianceAction || (effectiveVariance >= 0 ? 'rollover' : 'deduct'),
             targetGoalId: targetFundId || undefined,
             notes: 'Draft saved via Wizard'
         };
 
         try {
             if (!await saveMonthDraft(closureData)) return;
+            setDraftAdjustmentCleared(false);
             toast.success('Draft saved! You can resume this later.');
         } catch (error) {
             console.error(error);
@@ -393,18 +431,22 @@ const MonthEndWizard: React.FC<MonthEndWizardProps> = ({ month, onClose }) => {
             setCloseProblem(dateProblem);
             return;
         }
-        const carry = carryFor({ variance, adjusted: adjustedVariance, action: selectedVarianceAction, missingMoney: isPhantomSurplus });
+        const carry = isClosed && existingClosure
+            ? existingClosure.surplus
+            : carryFor({ variance, adjusted: adjustedVariance, action: selectedVarianceAction, missingMoney: isPhantomSurplus });
         const problem = closeChoiceProblem({ action: selectedVarianceAction, targetGoalId: targetFundId, carry });
         setCloseProblem(problem);
         if (problem || !selectedVarianceAction) return;
         const closure: MonthlyClosure = {
             id: closureId, isClosed: true, status: 'finalized', dateClosed: new Date().toISOString(),
-            totalSpend, totalLimit, surplus: carry,
+            totalIncome: displayTotalIncome,
+            totalSpend: displayTotalSpend, totalLimit: displayTotalLimit, surplus: carry,
+            surplusBasis: isClosed && existingClosure ? existingClosure.surplusBasis : 'cashflow',
             adjustedSurplus: adjustedVariance ?? undefined, selectedAction: selectedVarianceAction,
             targetGoalId: selectedVarianceAction === 'sinking_fund' ? targetFundId || undefined : undefined,
             notes: 'Closed via Wizard; carry is a budget allowance and goal funding earmarks existing cash.'
         };
-        const intent = JSON.stringify([closureId, closure.surplus, selectedVarianceAction, targetFundId, totalSpend, totalLimit]);
+        const intent = JSON.stringify([closureId, closure.surplus, selectedVarianceAction, targetFundId, displayTotalSpend, displayTotalLimit, displayTotalIncome]);
         if (closeCommand.current.intent !== intent) closeCommand.current = { intent, id: crypto.randomUUID() };
         setIsSaving(true);
         try {
@@ -896,27 +938,76 @@ const MonthEndWizard: React.FC<MonthEndWizardProps> = ({ month, onClose }) => {
 
                     {step === 'financial-health' && (
                         <div className="flex flex-col items-center justify-center py-8 space-y-6">
-                            <div className="text-center">
-                                <div className="text-sm text-[var(--color-text-muted)] uppercase tracking-wider mb-2">Net Result</div>
-                                <div className={`text-4xl font-black ${variance >= 0 ? 'text-emerald-500' : 'text-rose-500'}`}>
-                                    {variance >= 0 ? '+' : ''}{formatCurrency(variance)}
+                            {isClosed && existingClosure ? (
+                                <div className="text-center">
+                                    <div className="text-sm text-[var(--color-text-muted)] uppercase tracking-wider mb-2">Saved Result</div>
+                                    <div className={`text-4xl font-black ${variance >= 0 ? 'text-emerald-500' : 'text-rose-500'}`}>
+                                        {variance >= 0 ? '+' : ''}{formatCurrency(variance)}
+                                    </div>
+                                    <div className="text-sm text-[var(--color-text-muted)] mt-2">
+                                        Closed Month
+                                    </div>
                                 </div>
-                                <div className="text-sm text-[var(--color-text-muted)] mt-2">
-                                    {variance >= 0 ? 'Current Surplus' : 'Current Deficit'}
-                                </div>
-
-                                {pendingBills > 0 && (
-                                    <div className="mt-4 p-3 bg-blue-500/10 rounded-lg border border-blue-500/20 max-w-xs text-center">
-                                        <div className="text-xs text-blue-400 font-bold uppercase mb-1">Projected End of Month</div>
-                                        <div className="text-lg font-bold text-blue-500">
-                                            {projectedVariance >= 0 ? '+' : ''}{formatCurrency(projectedVariance)}
+                            ) : hasCarryIn ? (
+                                <div className="text-center w-full max-w-sm">
+                                    <div className="space-y-2 text-sm mb-3">
+                                        <div className="flex justify-between">
+                                            <span className="text-[var(--color-text-muted)]">Income less spending</span>
+                                            <span className={`font-bold ${netResult >= 0 ? 'text-emerald-500' : 'text-rose-500'}`}>
+                                                {netResult >= 0 ? '+' : ''}{formatCurrency(netResult)}
+                                            </span>
                                         </div>
-                                        <div className="text-xs text-[var(--color-text-muted)]">
-                                            after {formatCurrency(pendingBills)} in pending bills
+                                        <div className="flex justify-between">
+                                            <span className="text-[var(--color-text-muted)]">Carried in from {previousMonthName}</span>
+                                            <span className={`font-bold ${carryIn >= 0 ? 'text-emerald-500' : 'text-rose-500'}`}>
+                                                {carryIn >= 0 ? '+' : ''}{formatCurrency(carryIn)}
+                                            </span>
                                         </div>
                                     </div>
-                                )}
-                            </div>
+                                    <div className="border-t border-[var(--color-surface-border)] pt-3">
+                                        <div className="text-sm text-[var(--color-text-muted)] uppercase tracking-wider mb-2">Left to carry</div>
+                                        <div className={`text-4xl font-black ${leftToCarry >= 0 ? 'text-emerald-500' : 'text-rose-500'}`}>
+                                            {leftToCarry >= 0 ? '+' : ''}{formatCurrency(leftToCarry)}
+                                        </div>
+                                    </div>
+                                </div>
+                            ) : (
+                                <div className="text-center">
+                                    <div className="text-sm text-[var(--color-text-muted)] uppercase tracking-wider mb-2">Income less spending</div>
+                                    <div className={`text-4xl font-black ${variance >= 0 ? 'text-emerald-500' : 'text-rose-500'}`}>
+                                        {variance >= 0 ? '+' : ''}{formatCurrency(variance)}
+                                    </div>
+                                    <div className="text-sm text-[var(--color-text-muted)] mt-2">
+                                        Left to carry
+                                    </div>
+                                </div>
+                            )}
+
+                            {!isClosed && pendingBills > 0 && (
+                                <div className="p-3 bg-blue-500/10 rounded-lg border border-blue-500/20 max-w-xs text-center">
+                                    <div className="text-xs text-blue-400 font-bold uppercase mb-1">Projected End of Month</div>
+                                    <div className="text-lg font-bold text-blue-500">
+                                        {projectedVariance >= 0 ? '+' : ''}{formatCurrency(projectedVariance)}
+                                    </div>
+                                    <div className="text-xs text-[var(--color-text-muted)]">
+                                        after {formatCurrency(pendingBills)} in pending bills
+                                    </div>
+                                </div>
+                            )}
+
+                            {!isClosed && monthResult.incomeCents === 0 && monthResult.spendingCents > 0 && (
+                                <div role="status" className="w-full p-3 bg-amber-500/10 border border-amber-500/20 rounded-xl text-amber-600 dark:text-amber-400 text-sm flex items-center gap-2">
+                                    <span className="material-symbols-outlined text-[18px]">info</span>
+                                    <span>No income was recorded this month. Is any income missing?</span>
+                                </div>
+                            )}
+
+                            {!isClosed && draftAdjustmentCleared && (
+                                <div role="status" className="w-full p-3 bg-blue-500/10 border border-blue-500/20 rounded-xl text-blue-600 dark:text-blue-400 text-sm flex items-center gap-2">
+                                    <span className="material-symbols-outlined text-[18px]">info</span>
+                                    <span>Your saved adjustment was cleared because this month&apos;s result now uses income less spending.</span>
+                                </div>
+                            )}
 
                             {/* ADJUSTMENT UI */}
                             <div className="flex items-center gap-2">
@@ -928,7 +1019,10 @@ const MonthEndWizard: React.FC<MonthEndWizardProps> = ({ month, onClose }) => {
                                                 type="text"
                                                 autoFocus
                                                 value={adjustmentInput ?? variance}
-                                                onChange={(e) => setAdjustmentInput(e.target.value)}
+                                                onChange={(e) => {
+                                                    setAdjustmentInput(e.target.value);
+                                                    setDraftAdjustmentCleared(false);
+                                                }}
                                                 className="bg-transparent text-sm font-bold w-24 outline-none border-b border-primary/50 text-[var(--color-text-main)]"
                                             />
                                         </div>
@@ -944,6 +1038,7 @@ const MonthEndWizard: React.FC<MonthEndWizardProps> = ({ month, onClose }) => {
                                         <button
                                             onClick={() => {
                                                 setAdjustmentInput(null);
+                                                setDraftAdjustmentCleared(false);
                                                 setIsEditingVariance(false);
                                             }}
                                             className="size-6 bg-[var(--color-surface-border)] text-[var(--color-text-muted)] rounded-full flex items-center justify-center hover:bg-rose-500 hover:text-white"
@@ -963,7 +1058,10 @@ const MonthEndWizard: React.FC<MonthEndWizardProps> = ({ month, onClose }) => {
                                         </button>
                                         {!hasAdjustment && variance > 0 && (
                                             <button
-                                                onClick={() => setAdjustmentInput('0')}
+                                                onClick={() => {
+                                                    setAdjustmentInput('0');
+                                                    setDraftAdjustmentCleared(false);
+                                                }}
                                                 className="text-xs font-bold text-[var(--color-text-muted)] hover:text-rose-500 flex items-center gap-1 ml-2"
                                             >
                                                 <span className="material-symbols-outlined text-[14px]">money_off</span>
@@ -976,14 +1074,15 @@ const MonthEndWizard: React.FC<MonthEndWizardProps> = ({ month, onClose }) => {
 
                             <div className="w-full grid grid-cols-2 gap-4">
                                 <div className="p-4 bg-[var(--color-background-main)] rounded-xl border border-[var(--color-surface-border)] text-center">
-                                    <div className="text-xs text-[var(--color-text-muted)] mb-1">Monthly Budget Limit</div>
-                                    <div className="text-lg font-bold">{formatCurrency(totalLimit)}</div>
+                                    <div className="text-xs text-[var(--color-text-muted)] mb-1">Total Income</div>
+                                    <div className="text-lg font-bold">{displayTotalIncome !== undefined ? formatCurrency(displayTotalIncome) : '—'}</div>
                                 </div>
                                 <div className="p-4 bg-[var(--color-background-main)] rounded-xl border border-[var(--color-surface-border)] text-center">
                                     <div className="text-xs text-[var(--color-text-muted)] mb-1">Total Spend</div>
-                                    <div className="text-lg font-bold">{formatCurrency(totalSpend)}</div>
+                                    <div className="text-lg font-bold">{formatCurrency(displayTotalSpend)}</div>
                                 </div>
                             </div>
+                            <p className="text-xs text-[var(--color-text-muted)] text-center">{budgetLimitSummary}</p>
 
                             <div className="w-full bg-[var(--color-background-main)] p-4 rounded-xl border border-[var(--color-surface-border)]">
                                 <h3 className="font-bold mb-3 text-sm">Action Plan</h3>
@@ -1237,15 +1336,33 @@ const MonthEndWizard: React.FC<MonthEndWizardProps> = ({ month, onClose }) => {
                                 <span className="material-symbols-outlined text-4xl text-primary">lock</span>
                             </div>
                             <div>
-                                <h3 className="text-xl font-bold">Ready to Close?</h3>
-                                {variance > 0 && selectedVarianceAction !== 'sinking_fund' && (
+                                <h3 className="text-xl font-bold">{isClosed ? 'Closed Month Summary' : 'Ready to Close?'}</h3>
+                                {isClosed && existingClosure && (
+                                    <div className="my-4 p-4 bg-[var(--color-background-main)] rounded-xl border border-[var(--color-surface-border)] max-w-sm mx-auto space-y-1">
+                                        <div className="text-xs uppercase tracking-wider text-[var(--color-text-muted)]">Saved Result</div>
+                                        <div className={`text-2xl font-black ${existingClosure.surplus >= 0 ? 'text-emerald-500' : 'text-rose-500'}`}>
+                                            {existingClosure.surplus >= 0 ? '+' : ''}{formatCurrency(existingClosure.surplus)}
+                                        </div>
+                                        {existingClosure.effectsVersion === 1 && existingClosure.carryAmount !== undefined && (
+                                            <div className="text-xs text-[var(--color-text-muted)]">
+                                                Carried to next month: {formatCurrency(existingClosure.carryAmount)}
+                                            </div>
+                                        )}
+                                        {existingClosure.appliedGoal && (
+                                            <div className="text-xs text-[var(--color-text-muted)]">
+                                                Allocated to goal: {formatCurrency(existingClosure.appliedGoal.amount)}
+                                            </div>
+                                        )}
+                                    </div>
+                                )}
+                                {!isClosed && effectiveVariance > 0 && selectedVarianceAction !== 'sinking_fund' && (
                                     <div className="my-4 p-4 bg-amber-500/10 border border-amber-500/20 rounded-xl text-left">
                                         <div className="flex items-start gap-3">
                                             <span className="material-symbols-outlined text-amber-500 mt-0.5">verified_user</span>
                                             <div>
                                                 <div className="text-sm font-bold text-amber-600 mb-1">Reality Check</div>
                                                 <p className="text-xs text-[var(--color-text-muted)] mb-3">
-                                                    Your budget has a <strong>{formatCurrency(effectiveVariance)}</strong> remainder. Confirm the amount available to carry; this does not change bank balances.
+                                                    You have <strong>{formatCurrency(effectiveVariance)}</strong> left ({hasCarryIn ? `income less spending, plus the carry from ${previousMonthName}` : 'income less spending'}). Confirm the amount available to carry; this does not change bank balances.
                                                 </p>
                                                 <div className="flex gap-2">
                                                     <button

@@ -24,9 +24,112 @@ export interface EnvelopeStatus {
     percentage: number;
 }
 
+export interface MonthResult {
+    incomeCents: number;
+    spendingCents: number;
+    netCents: number;
+    carryInCents: number;
+    leftToCarryCents: number;
+}
+
+export interface ReconciledDraft {
+    action: MonthlyClosure['selectedAction'] | null | undefined;
+    targetGoalId: string | null;
+    adjustedSurplus: number | null;
+    adjustmentCleared: boolean;
+}
+
+export interface EmergencyDipPreview {
+    beforeCents: number;
+    afterCents: number;
+    rolloverCents: number;
+    nextIncomeCents: number;
+}
+
+const POSITIVE_CLOSURE_ACTIONS: ReadonlySet<MonthlyClosure['selectedAction']> = new Set(['rollover', 'sinking_fund', 'debt']);
+const NEGATIVE_CLOSURE_ACTIONS: ReadonlySet<MonthlyClosure['selectedAction']> = new Set(['deduct', 'savings']);
+
+export const previousMonthId = (monthYYYYMM: string): string => {
+    const [yearStr, monthStr] = monthYYYYMM.split('-');
+    const year = parseInt(yearStr, 10);
+    const month = parseInt(monthStr, 10);
+    const prevMonth = month === 1 ? 12 : month - 1;
+    const prevYear = month === 1 ? year - 1 : year;
+    return `${prevYear}-${String(prevMonth).padStart(2, '0')}`;
+};
+
+const savedCarryForMonth = (closures: readonly MonthlyClosure[], monthId: string): number | null => {
+    const closure = closures.find(row => row.id === monthId && row.effectsVersion === 1);
+    return closure && Number.isFinite(closure.carryAmount) ? closure.carryAmount! : null;
+};
+
+/**
+ * Shared cashflow result for a month, in integer cents.
+ * Income (excluding Emergency Dip, legacy carry rows, transfers) minus spending
+ * (expenses excluding legacy carry rows, with credit card principal excluded via
+ * cardPaymentBreakdown), plus any saved v1 carry from the immediately preceding month.
+ */
+export const calculateMonthResult = (
+    transactions: readonly Transaction[],
+    monthYYYYMM: string,
+    closures: readonly MonthlyClosure[] = [],
+    debts: readonly SpendingDebt[] = [],
+): MonthResult => {
+    let incomeCents = 0;
+    let spendingCents = 0;
+
+    for (const row of transactions) {
+        if ((row.date ?? '').slice(0, 7) !== monthYYYYMM) continue;
+        if (isLegacyMonthCarry(row)) continue;
+
+        if (row.type === 'income' && row.category !== 'Emergency Dip') {
+            incomeCents += Math.round(row.amount * 100);
+        } else if (row.type === 'expense') {
+            const payment = cardPaymentBreakdown(row, debts);
+            spendingCents += payment ? payment.spendingCents : Math.round(row.amount * 100);
+        }
+    }
+
+    const netCents = (incomeCents - spendingCents) + 0;
+    const prevCarry = savedCarryForMonth(closures, previousMonthId(monthYYYYMM));
+    const carryInCents = prevCarry !== null ? Math.round(prevCarry * 100) + 0 : 0;
+    const leftToCarryCents = (netCents + carryInCents) + 0;
+
+    return { incomeCents, spendingCents, netCents, carryInCents, leftToCarryCents };
+};
+
+export const actionFitsResult = (action: MonthlyClosure['selectedAction'], result: number): boolean => {
+    if (result < 0) return NEGATIVE_CLOSURE_ACTIONS.has(action);
+    return POSITIVE_CLOSURE_ACTIONS.has(action);
+};
+
+export const reconcileDraftClosure = (
+    draft: Pick<MonthlyClosure, 'selectedAction' | 'targetGoalId' | 'adjustedSurplus' | 'surplusBasis'>,
+    calculatedResult: number,
+): ReconciledDraft => {
+    const hasSavedAdjustment = draft.adjustedSurplus !== undefined && Number.isFinite(draft.adjustedSurplus);
+    const keepAdjustment = hasSavedAdjustment && draft.surplusBasis === 'cashflow';
+    const adjustedSurplus = keepAdjustment ? draft.adjustedSurplus! : null;
+    const adjustmentCleared = hasSavedAdjustment && !keepAdjustment;
+    const effectiveResult = adjustedSurplus !== null ? adjustedSurplus : calculatedResult;
+
+    if (!draft.selectedAction) {
+        return { action: undefined, targetGoalId: draft.targetGoalId || null, adjustedSurplus, adjustmentCleared };
+    }
+
+    const fits = actionFitsResult(draft.selectedAction, effectiveResult);
+    return {
+        action: fits ? draft.selectedAction : null,
+        targetGoalId: fits ? (draft.targetGoalId || null) : null,
+        adjustedSurplus,
+        adjustmentCleared,
+    };
+};
+
 /**
  * Calculates the rollover amount from the previous month.
- * Without a saved carry, use previous-month income minus spending under H3.
+ * Without a saved carry, use previous-month income minus spending under H3
+ * plus any saved v1 carry into that previous month.
  *
  * BL-O35: this CAN return a negative number, and that is deliberate. Overspending
  * in July genuinely leaves less to allocate in August, so the deficit carries.
@@ -39,43 +142,44 @@ export interface EnvelopeStatus {
  * rule ever changes, change all three.
  */
 export const calculateRollover = (transactions: Transaction[], currentMonthYYYYMM: string, closures: MonthlyClosure[] = [], debts: readonly SpendingDebt[] = []): number => {
-    const [yearStr, monthStr] = currentMonthYYYYMM.split('-');
-    const currentYear = parseInt(yearStr);
-    const currentMonth = parseInt(monthStr);
-
-    // Calculate Previous Month
-    let prevMonth = currentMonth - 1;
-    let prevYear = currentYear;
-    if (prevMonth === 0) {
-        prevMonth = 12;
-        prevYear = currentYear - 1;
-    }
-
-    // Filter Transactions for Previous Month
-    const prevMonthTxs = transactions.filter(t => {
-        const [y, m] = t.date.split('-').map(Number);
-        return y === prevYear && m === prevMonth;
-    });
-
-    const income = prevMonthTxs
-        .filter(t => t.type === 'income' && t.category !== 'Emergency Dip')
-        .reduce((sum, t) => sum + t.amount, 0);
-
-    const expenses = prevMonthTxs
-        .filter(t => t.type === 'expense')
-        .reduce((sum, t) => {
-            const payment = cardPaymentBreakdown(t, debts);
-            return sum + (payment ? payment.spendingCents / 100 : t.amount);
-        }, 0);
-
     // New closures record the user's allowance directly. Reopening retains it until
     // a subsequent close changes it; it never creates income or moves cash.
-    const previousId = `${prevYear}-${String(prevMonth).padStart(2, '0')}`;
-    const closure = closures.find(row => row.id === previousId && row.effectsVersion === 1);
-    const desired = closure && Number.isFinite(closure.carryAmount) ? closure.carryAmount! : income - expenses;
+    const previousId = previousMonthId(currentMonthYYYYMM);
+    const savedCarry = savedCarryForMonth(closures, previousId);
+    const desiredCents = savedCarry !== null
+        ? Math.round(savedCarry * 100)
+        : calculateMonthResult(transactions, previousId, closures, debts).leftToCarryCents;
     // Consumers exclude historical carry rows from base income/spending, for
     // current, average, lowest and manual income alike. The allowance is added once.
-    return Math.round(desired * 100) / 100;
+    return (desiredCents === 0 ? 0 : desiredCents) / 100;
+};
+
+/**
+ * Projects next month's starting budget balance using the same shared month-result
+ * and rollover rules that Budget.tsx displays for next month.
+ */
+export const previewEmergencyDipNextMonth = (
+    transactions: readonly Transaction[],
+    selectedMonthYYYYMM: string,
+    dipAmount: number,
+    closures: readonly MonthlyClosure[] = [],
+    debts: readonly SpendingDebt[] = [],
+): EmergencyDipPreview => {
+    const [y, m] = selectedMonthYYYYMM.split('-').map(Number);
+    const nextMonthId = `${m === 12 ? y + 1 : y}-${String(m === 12 ? 1 : m + 1).padStart(2, '0')}`;
+    const nextIncomeCents = calculateMonthResult(transactions, nextMonthId, closures, debts).incomeCents;
+    const rolloverCents = Math.round(calculateRollover([...transactions], nextMonthId, [...closures], debts) * 100) + 0;
+    let nextDipCents = 0;
+    for (const row of transactions) {
+        if ((row.date ?? '').slice(0, 7) === nextMonthId && row.type === 'income' && row.category === 'Emergency Dip') {
+            nextDipCents += Math.round(row.amount * 100);
+        }
+    }
+    const beforeCents = (nextIncomeCents + rolloverCents + nextDipCents) + 0;
+    const dipCents = Number.isFinite(dipAmount) && dipAmount > 0 ? Math.round(dipAmount * 100) : 0;
+    const hasFrozenCarry = savedCarryForMonth(closures, selectedMonthYYYYMM) !== null;
+    const afterCents = (hasFrozenCarry ? beforeCents : beforeCents - dipCents) + 0;
+    return { beforeCents, afterCents, rolloverCents, nextIncomeCents };
 };
 
 /**

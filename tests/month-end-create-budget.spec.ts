@@ -35,7 +35,7 @@ async function showFinancialHealth(page: Page) {
     for (const name of ['Next: Income Audit', 'Next: Check Cards', 'Next: Financial Health']) {
         await page.getByRole('button', { name }).click();
     }
-    return page.getByText('Monthly Budget Limit', { exact: true }).locator('xpath=following-sibling::div[1]');
+    return page.getByText(/^Budget limits /);
 }
 
 test('Month End saves Coffee for the closing month and preserves legacy and other-month Coffee rows', async ({ page, request }) => {
@@ -83,7 +83,7 @@ test('Month End Financial Health increases the closing-month budget limit by $40
 
     await openPreviousMonth(page);
     const before = await (await showFinancialHealth(page)).innerText();
-    expect(before).toBe('$100.00');
+    expect(before).toBe('Budget limits $100.00, under by $92.00');
     for (let step = 0; step < 3; step++) await backButton(page).click();
 
     const { name, create } = await fillCoffeeBudget(page);
@@ -98,8 +98,8 @@ test('Month End Financial Health increases the closing-month budget limit by $40
     await create.click();
     await expect(page.getByText(createdToast, { exact: true })).toBeVisible();
     const after = await (await showFinancialHealth(page)).innerText();
-    console.log(`BU-9 Financial Health Monthly Budget Limit ${before} -> ${after}`);
-    expect.soft(after).toBe('$140.00');
+    console.log(`BU-9 Financial Health Budget limits ${before} -> ${after}`);
+    expect.soft(after).toBe('Budget limits $140.00, under by $132.00');
     const closingCoffee = (await data.list('budgets')).find(row => row.category === 'Coffee' && row.month === month);
     expect(closingCoffee).toMatchObject({ id: `coffee_${month}`, limit: 40 });
 

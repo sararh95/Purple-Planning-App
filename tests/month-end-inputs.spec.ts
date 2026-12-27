@@ -19,6 +19,9 @@ async function seed(page: Page, request: APIRequestContext, pendingBill = false)
     await signUp(page, 'month-end-inputs');
     const data = await financeEmulator(page, request);
     await data.set('budgets/dining', { id: 'dining', category, month: previous, limit: 500, spent: 0, type: 'want' });
+    await data.set('transactions/paycheck', {
+        id: 'paycheck', date: `${previous}-05`, amount: 500, type: 'income', category: 'Salary', description: 'Paycheck',
+    });
     await data.set('transactions/dinner', {
         id: 'dinner', date: `${previous}-10`, amount: 200, type: 'expense', category, description: 'Dinner',
     });
@@ -123,7 +126,7 @@ test('BU-6 clearing Adjust Reality restores the calculated amount throughout the
     await button(page, /Rollover Surplus/).click();
     await openBudgetPrep(page);
     await review(page);
-    await expect(wizard(page).getByText(/remainder\. Confirm the amount/)).toContainText('$300.00');
+    await expect(wizard(page).getByText(/left \(income less spending\)\. Confirm the amount/)).toContainText('$300.00');
     await expect(wizard(page)).not.toContainText('$NaN');
     await confirm(page).click();
     expect(await finalized(data)).toMatchObject({ surplus: 300, carryAmount: 300 });
@@ -248,7 +251,7 @@ test('BU-7 switching from missing money to debt clears the missing-money choice'
 function draft(value: number) {
     return {
         id: previous, isClosed: false, status: 'draft', dateClosed: new Date().toISOString(),
-        totalLimit: 500, totalSpend: 200, surplus: value, adjustedSurplus: value,
+        totalIncome: 500, totalLimit: 500, totalSpend: 200, surplus: value, surplusBasis: 'cashflow' as const, adjustedSurplus: value,
         selectedAction: value < 0 ? 'deduct' : 'debt',
     };
 }
@@ -337,7 +340,7 @@ test('MF-3 loading a legacy draft without an action keeps the current choice and
     const { selectedAction: _omitted, ...legacyDraft } = draft(175);
     await data.set(closurePath, legacyDraft);
     await expect(wizard(page).getByRole('heading', { name: `Preparing ${previousName}` })).toBeVisible();
-    await expect(wizard(page).getByText(/remainder\. Confirm the amount/)).toContainText('$175.00');
+    await expect(wizard(page).getByText(/left \(income less spending\)\. Confirm the amount/)).toContainText('$175.00');
     expect(await wizard(page).getByText(/Zero Carry/).isVisible(), 'A legacy draft with no action keeps Zero Carry').toBe(true);
     await confirm(page).click();
     expect(await finalized(data)).toMatchObject({ selectedAction: 'rollover', surplus: 0, carryAmount: 0 });

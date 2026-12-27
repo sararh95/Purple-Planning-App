@@ -15,6 +15,7 @@ test('G6 Month End saves a zero carry after a card purchase and its payment', as
     await data.set('accounts/checking', { id: 'checking', name: 'Checking', type: 'checking', balance: 1000 });
     await data.set('debts/card', { id: 'card', name: 'Test Card', type: 'credit_card', balance: 0, rate: 0, minPayment: 100, dueDate: 20 });
     await data.set('budgets/groceries', { id: 'groceries', month, category: 'Groceries', limit: 100, spent: 0 });
+    await data.set('transactions/paycheck', { id: 'paycheck', date: `${month}-05`, amount: 100, type: 'income', category: 'Salary', description: 'Paycheck' });
 
     await page.goto('/#/expenses');
     await page.getByRole('button', { name: 'Add Expense' }).first().click();
@@ -43,7 +44,7 @@ test('G6 Month End saves a zero carry after a card purchase and its payment', as
     ], { timeout: 20000 }).toEqual([0, 900]);
 
     const rows = await data.list('transactions');
-    expect(rows).toHaveLength(2);
+    expect(rows).toHaveLength(3);
     const purchase = rows.find(row => row.category === 'Groceries');
     const payment = rows.find(row => row.linkedDebtId === 'card');
     expect(purchase).toMatchObject({ type: 'expense', amount: 100, date: purchaseDate, sourceDebtId: 'card' });
@@ -58,10 +59,10 @@ test('G6 Month End saves a zero carry after a card purchase and its payment', as
         await page.getByRole('button', { name }).click();
     }
     const totalSpend = await page.getByText('Total Spend', { exact: true }).locator('xpath=following-sibling::div[1]').innerText();
-    const netResult = await page.getByText('Net Result', { exact: true }).locator('xpath=following-sibling::div[1]').innerText();
-    console.log(`G6 browser Financial Health ${month}: Total Spend ${totalSpend}, Net Result ${netResult}`);
+    const netResult = await page.getByText('Income less spending', { exact: true }).locator('xpath=following-sibling::div[1]').innerText();
+    console.log(`G6 browser Financial Health ${month}: Total Spend ${totalSpend}, Income less spending ${netResult}`);
     expect.soft(totalSpend, 'Total Spend').toBe('$100.00');
-    expect.soft(netResult, 'Net Result').toBe('+$0.00');
+    expect.soft(netResult, 'Income less spending').toBe('+$0.00');
 
     // BASE offers a deduction instead. Finish that path to inspect the saved amounts too.
     const rollover = page.getByRole('button', { name: /Rollover Surplus/ });

@@ -284,9 +284,11 @@ export interface MonthlyClosure {
     isClosed: boolean; // Computed/Legacy: true if status === 'finalized'
     status?: 'open' | 'draft' | 'finalized'; // New Status
     dateClosed: string; // ISO Date of actual closing
+    totalIncome?: number;
     totalSpend: number;
     totalLimit: number; // The "Stipend" / Total Budget Limit
     surplus: number; // Positive = Surplus, Negative = Deficit
+    surplusBasis?: 'cashflow';
     adjustedSurplus?: number; // User override for actual cash on hand
     selectedAction: 'rollover' | 'debt' | 'deduct' | 'savings' | 'sinking_fund'; // Added sinking_fund
     targetGoalId?: string;

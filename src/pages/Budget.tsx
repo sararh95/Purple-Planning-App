@@ -1,5 +1,5 @@
 import React, { useState, useMemo } from 'react';
-import { calculate503020, getEnvelopeStatus, calculateRollover, isLegacyMonthCarry } from '../utils/budgetLogic';
+import { calculate503020, getEnvelopeStatus, calculateRollover, calculateMonthResult, isLegacyMonthCarry, previewEmergencyDipNextMonth } from '../utils/budgetLogic';
 import { computeIncomeWindow } from '../utils/incomeWindow';
 import { budgetDebtAllocations } from '../utils/budgetDebtAllocations';
 import { dashboardBudgets } from '../utils/dashboardData';
@@ -331,22 +331,10 @@ const BudgetScreen: React.FC = () => {
     };
 
     // Computed Data - CURRENT MONTH INCOME (Uses selectedMonth)
-    const currentMonthIncome = useMemo(() => {
-        const [year, month] = selectedMonth.split('-').map(Number);
-
-        return transactions
-            .filter(t => {
-                const [ty, tm] = t.date.split('-').map(Number);
-                return (
-                    t.type === 'income' &&
-                    !isLegacyMonthCarry(t) &&
-                    t.category !== 'Emergency Dip' && // Exclude Dip from base income
-                    ty === year &&
-                    tm === month
-                );
-            })
-            .reduce((sum, t) => sum + t.amount, 0);
-    }, [transactions, selectedMonth]);
+    const currentMonthIncome = useMemo(
+        () => calculateMonthResult(transactions, selectedMonth, monthlyClosures, spendingDebts).incomeCents / 100,
+        [transactions, selectedMonth, monthlyClosures, spendingDebts]
+    );
 
     // [New] Emergency Dip specific calculation
     const emergencyDipAmount = useMemo(() => {
@@ -796,7 +784,7 @@ const BudgetScreen: React.FC = () => {
                                 {rolloverAmount > 0 ? 'Rollover from Last Month' : 'Deficit from Last Month'}
                             </h4>
                             <p className={`text-xs ${rolloverAmount > 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-red-600 dark:text-red-300'}`}>
-                                {rolloverAmount > 0 ? 'Unspent budget added to allowance' : 'Overspending deducted from allowance'}
+                                {rolloverAmount > 0 ? 'Money left from last month, added to your allowance' : "Last month's minus, taken off your allowance"}
                             </p>
                         </div>
                     </div>
@@ -1697,41 +1685,32 @@ const BudgetScreen: React.FC = () => {
 
                             {/* Next Month Projection */}
                             {(() => {
-                                const [y, m] = selectedMonth.split('-').map(Number);
-                                // Next month index
-                                const nextY = m === 12 ? y + 1 : y;
-                                const nextM = m === 12 ? 1 : m + 1;
+                                const amount = parseFloat(emergencyAmount) || 0;
+                                const preview = previewEmergencyDipNextMonth(
+                                    transactions,
+                                    selectedMonth,
+                                    amount,
+                                    monthlyClosures,
+                                    spendingDebts
+                                );
 
-                                // Calculate projected income for next month (excluding any previous dips)
-                                const projectedIncome = transactions
-                                    .filter(t => {
-                                        const [ty, tm] = t.date.split('-').map(Number);
-                                        return t.type === 'income' && ty === nextY && tm === nextM && t.category !== 'Emergency Dip';
-                                    })
-                                    .reduce((sum, t) => sum + t.amount, 0);
-
-                                if (projectedIncome > 0) {
-                                    const amount = parseFloat(emergencyAmount) || 0;
-                                    const totalDeduction = amount + emergencyDipAmount;
-
+                                if (preview.beforeCents !== 0 || amount > 0) {
                                     return (
                                         <div className="mb-6 p-4 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-[var(--color-surface-border)]">
                                             <p className="text-xs font-bold text-[var(--color-text-muted)] uppercase mb-2">
                                                 Next Month's Starting Balance
                                             </p>
                                             <div className="flex items-center justify-between">
-                                                <span className="text-[var(--color-text-muted)] line-through text-sm">{formatCurrency(projectedIncome)}</span>
+                                                <span className="text-[var(--color-text-muted)] line-through text-sm">{formatCurrency(preview.beforeCents / 100)}</span>
                                                 <span className="material-symbols-outlined text-[var(--color-text-muted)] text-sm">arrow_forward</span>
                                                 <span className="font-bold text-[var(--color-text-main)] text-lg">
-                                                    {formatCurrency(projectedIncome - totalDeduction)}
+                                                    {formatCurrency(preview.afterCents / 100)}
                                                 </span>
                                             </div>
-                                            {emergencyDipAmount > 0 && (
-                                                <p className="text-xs text-amber-600 dark:text-amber-400 mt-2 flex items-center gap-1">
-                                                    <span className="material-symbols-outlined text-[12px]">info</span>
-                                                    Includes {formatCurrency(emergencyDipAmount)} from previous dips.
-                                                </p>
-                                            )}
+                                            <p className="text-xs text-[var(--color-text-muted)] mt-2 flex items-center gap-1">
+                                                <span className="material-symbols-outlined text-[12px]">info</span>
+                                                Based on next month&apos;s income plus this month&apos;s carry ({formatCurrency(preview.rolloverCents / 100)}); spending the dip reduces next month&apos;s carry.
+                                            </p>
                                         </div>
                                     );
                                 }

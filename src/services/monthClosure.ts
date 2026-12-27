@@ -19,12 +19,16 @@ function effect(closure: MonthlyClosure) {
 export function finalizeMonthCommand(db: Firestore, uid: string, closure: MonthlyClosure, commandId: string) {
     if (!validMonth(closure.id) || !commandId || commandId.includes('/')
         || ![closure.surplus, closure.totalSpend, closure.totalLimit].every(Number.isFinite)
+        || (closure.totalIncome !== undefined && !Number.isFinite(closure.totalIncome))
+        || (closure.surplusBasis !== undefined && closure.surplusBasis !== 'cashflow')
         || !['rollover', 'deduct', 'sinking_fund', 'debt', 'savings'].includes(closure.selectedAction)
         || (closure.selectedAction === 'sinking_fund' && (!closure.targetGoalId || closure.targetGoalId.includes('/') || closure.surplus <= 0))) {
         return Promise.reject(new Error('Check the month, amount and selected goal.'));
     }
     const desired = effect(closure);
-    const intent = JSON.stringify([closure.id, closure.selectedAction, desired, cents(closure.totalSpend), cents(closure.totalLimit)]);
+    const intent = JSON.stringify(closure.totalIncome === undefined
+        ? [closure.id, closure.selectedAction, desired, cents(closure.totalSpend), cents(closure.totalLimit)]
+        : [closure.id, closure.selectedAction, desired, cents(closure.totalSpend), cents(closure.totalLimit), cents(closure.totalIncome)]);
     const monthRef = doc(db, 'users', uid, 'monthlyClosures', closure.id);
     const commandRef = doc(db, 'users', uid, 'monthCloseCommands', commandId);
     const [y, m] = closure.id.split('-').map(Number);
@@ -82,7 +86,9 @@ export function reopenMonthCommand(db: Firestore, uid: string, id: string) {
 }
 
 export function saveMonthDraftCommand(db: Firestore, uid: string, closure: MonthlyClosure) {
-    if (!validMonth(closure.id) || ![closure.surplus, closure.totalSpend, closure.totalLimit].every(Number.isFinite)) return Promise.reject(new Error('Check the month and draft amounts.'));
+    if (!validMonth(closure.id) || ![closure.surplus, closure.totalSpend, closure.totalLimit].every(Number.isFinite)
+        || (closure.totalIncome !== undefined && !Number.isFinite(closure.totalIncome))
+        || (closure.surplusBasis !== undefined && closure.surplusBasis !== 'cashflow')) return Promise.reject(new Error('Check the month and draft amounts.'));
     const ref = doc(db, 'users', uid, 'monthlyClosures', closure.id);
     return runTransaction(db, async tx => {
         const snapshot = await tx.get(ref);
