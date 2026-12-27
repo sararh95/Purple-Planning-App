@@ -311,7 +311,7 @@ test('paying a future-due BNPL instalment with a future paymentDate is refused w
         id: 'afterpay',
         name: 'QA Afterpay',
         type: 'bnpl',
-        balance: 40,
+        balance: 80,
         rate: 0,
         minPayment: 40,
         bnplPlans: [],
@@ -324,9 +324,10 @@ test('paying a future-due BNPL instalment with a future paymentDate is refused w
         frequency: 'monthly',
         startDate: future,
         apr: 0,
-        totalAmount: 40,
-        remainingBalance: 40,
-        installments: [{ id: 'l1', amount: 40, dueDate: future, status: 'pending' }],
+        totalAmount: 80,
+        remainingBalance: 80,
+        // The second one keeps the plan open, so that it can be refunded below.
+        installments: [{ id: 'l1', amount: 40, dueDate: future, status: 'pending' }, { id: 'l2', amount: 40, dueDate: daysFromToday(40), status: 'pending' }],
     });
 
     await page.goto('/#/expenses');
@@ -366,7 +367,7 @@ test('paying a future-due BNPL instalment with a future paymentDate is refused w
     await expect(refund).toBeVisible();
     expect(await data.list('transactions')).toHaveLength(1);
     expect((await data.get('accounts/checking')).balance).toBe(960);
-    expect((await data.get('debts/afterpay/bnpl_plans/lamp')).status).not.toBe('refunded');
+    expect((await data.get('debts/afterpay/bnpl_plans/lamp')).status).toBe('active');
 });
 
 test('taking only the account off an old future card payment gives that money back and keeps the payment', async ({ page, request }) => {
